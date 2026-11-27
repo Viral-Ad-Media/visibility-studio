@@ -441,4 +441,35 @@ REVOKE ALL ON FUNCTION vis_private.derive_job_account() FROM PUBLIC,anon,authent
 CREATE TRIGGER vis_jobs_derive_account BEFORE INSERT ON public.vis_jobs
 FOR EACH ROW EXECUTE FUNCTION vis_private.derive_job_account();
 
+CREATE TABLE public.vis_push_vapid_keys (
+  id integer PRIMARY KEY CHECK (id = 1),
+  public_key text NOT NULL,
+  private_jwk text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.vis_push_vapid_keys ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.vis_push_vapid_keys FROM PUBLIC, anon, authenticated;
+
+CREATE TABLE public.vis_push_subscriptions (
+  id serial PRIMARY KEY,
+  account_id bigint NOT NULL REFERENCES public.vis_accounts(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES public.vis_users(id) ON DELETE CASCADE,
+  endpoint text NOT NULL,
+  p256dh text NOT NULL,
+  auth text NOT NULL,
+  user_agent text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (user_id, endpoint)
+);
+CREATE INDEX vis_push_subscriptions_account_idx ON public.vis_push_subscriptions (account_id);
+ALTER TABLE public.vis_push_subscriptions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.vis_push_subscriptions FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.vis_push_subscriptions TO authenticated;
+GRANT USAGE, SELECT ON SEQUENCE public.vis_push_subscriptions_id_seq TO authenticated;
+CREATE POLICY vis_tenant_isolation ON public.vis_push_subscriptions
+  FOR ALL TO authenticated
+  USING (vis_private.is_member(account_id) AND user_id = vis_private.current_user_id())
+  WITH CHECK (vis_private.is_member(account_id) AND user_id = vis_private.current_user_id());
+
 COMMIT;

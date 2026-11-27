@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import Nav from "@/components/Nav";
+import MobileBottomNav from "@/components/MobileBottomNav";
 import TopBar, {
   type NotificationItem,
   type WorkspaceInvite,
@@ -61,11 +62,12 @@ export default function CockpitShell({
         />
         <main
           id="main"
-          className="flex-1 w-full min-w-0 px-4 py-6 sm:px-6 lg:px-8"
+          className="flex-1 w-full min-w-0 px-4 pt-6 pb-20 sm:px-6 md:pb-6 lg:px-8"
         >
           {children}
         </main>
       </div>
+      <MobileBottomNav />
       <ProductTour />
     </div>
   );

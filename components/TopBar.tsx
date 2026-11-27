@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Bell,
+  BellRing,
   Building2,
   Check,
   ChevronsUpDown,
@@ -13,11 +14,21 @@ import {
   Menu,
   Settings,
   ShieldCheck,
+  Smartphone,
   UserPlus,
   Wallet,
 } from "lucide-react";
 import { logout } from "@/app/(auth)/actions";
 import { apiFetch } from "@/lib/client-request";
+import { clearOfflineStorage } from "@/lib/offline/idb";
+import {
+  type BrowserPushState,
+  getBrowserPushState,
+  sendTestPush,
+  subscribeDeviceToPush,
+  unsubscribeDeviceFromPush,
+} from "@/lib/offline/push-client";
+import PwaControlMenu from "@/components/PwaControlMenu";
 import ThemeToggle from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
 
@@ -78,11 +89,14 @@ export default function TopBar({
   onMobileMenuOpen: () => void;
 }) {
   const [openMenu, setOpenMenu] = useState<
-    "workspace" | "notifications" | "profile" | null
+    "workspace" | "pwa" | "notifications" | "profile" | null
   >(null);
   const [switchingBusy, setSwitchingBusy] = useState(false);
   const [switchError, setSwitchError] = useState<string | null>(null);
   const [seenMaxId, setSeenMaxId] = useState<number | null>(null);
+  const [pushState, setPushState] = useState<BrowserPushState | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushError, setPushError] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
 
   const latestNotificationId = notifications[0]?.id ?? 0;
@@ -94,6 +108,9 @@ export default function TopBar({
     } catch {
       setSeenMaxId(0);
     }
+    getBrowserPushState()
+      .then(setPushState)
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -114,22 +131,58 @@ export default function TopBar({
     };
   }, [openMenu]);
 
-  function toggleMenu(target: "workspace" | "notifications" | "profile") {
+  function toggleMenu(
+    target: "workspace" | "pwa" | "notifications" | "profile",
+  ) {
     setOpenMenu((prev) => {
       const next = prev === target ? null : target;
-      if (next === "notifications" && latestNotificationId > 0) {
-        setSeenMaxId(latestNotificationId);
-        try {
-          localStorage.setItem(
-            SEEN_NOTIFICATION_KEY,
-            String(latestNotificationId),
-          );
-        } catch {
-          // Ignore storage restrictions in private browsing.
+      if (next === "notifications") {
+        setPushError(null);
+        if (latestNotificationId > 0) {
+          setSeenMaxId(latestNotificationId);
+          try {
+            localStorage.setItem(
+              SEEN_NOTIFICATION_KEY,
+              String(latestNotificationId),
+            );
+          } catch {
+            // Ignore storage restrictions in private browsing.
+          }
         }
       }
       return next;
     });
+  }
+
+  async function handleTogglePush() {
+    setPushBusy(true);
+    setPushError(null);
+    try {
+      const next = pushState?.subscribed
+        ? await unsubscribeDeviceFromPush()
+        : await subscribeDeviceToPush();
+      setPushState(next);
+    } catch (err) {
+      setPushError(
+        err instanceof Error ? err.message : "Could not update push alerts.",
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function handleTestPush() {
+    setPushBusy(true);
+    setPushError(null);
+    try {
+      await sendTestPush();
+    } catch (err) {
+      setPushError(
+        err instanceof Error ? err.message : "Could not send test push.",
+      );
+    } finally {
+      setPushBusy(false);
+    }
   }
 
   async function selectWorkspace(targetAccountId: number, accept = false) {
@@ -155,12 +208,17 @@ export default function TopBar({
     invites.length > 0 ||
     (seenMaxId !== null && latestNotificationId > seenMaxId);
 
-  const userInitial = (userEmail?.trim()?.[0] ?? accountName?.[0] ?? "U").toUpperCase();
+  const userInitial = (
+    userEmail?.trim()?.[0] ??
+    accountName?.[0] ??
+    "U"
+  ).toUpperCase();
 
   return (
     <header
       ref={barRef}
-      className="sticky top-0 z-30 h-14 shrink-0 border-b border-ink-700 bg-ink-950/90 backdrop-blur px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3"
+      style={{ paddingTop: "env(safe-area-inset-top)" }}
+      className="sticky top-0 z-30 min-h-14 shrink-0 border-b border-ink-700 bg-ink-950/90 backdrop-blur px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3"
     >
       {/* Left: Mobile menu trigger + Workspace switcher */}
       <div className="flex items-center gap-2 min-w-0">
@@ -181,7 +239,7 @@ export default function TopBar({
             onClick={() => toggleMenu("workspace")}
             aria-expanded={openMenu === "workspace"}
             aria-haspopup="menu"
-            className="inline-flex h-9 items-center gap-2 rounded-lg border border-ink-700 bg-ink-900 hover:bg-ink-800 px-3 text-sm font-medium text-slate-200 transition-colors duration-150 max-w-[13rem] sm:max-w-[16rem]"
+            className="inline-flex h-9 items-center gap-2 rounded-lg border border-ink-700 bg-ink-900 hover:bg-ink-800 px-3 text-sm font-medium text-slate-200 transition-colors duration-150 max-w-[12rem] sm:max-w-[16rem]"
           >
             <Building2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
             <span className="truncate">{accountName}</span>
@@ -274,7 +332,7 @@ export default function TopBar({
         </div>
       </div>
 
-      {/* Right: Trial + Credit balance + Notifications + Theme + Profile */}
+      {/* Right: Trial + Credit balance + Offline/PWA + Notifications + Theme + Profile */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         {onTrial && (
           <Link
@@ -283,9 +341,7 @@ export default function TopBar({
             className="hidden lg:inline-flex h-9 items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/15 px-2.5 text-xs font-medium text-amber-300 transition-colors duration-150 tabular-nums"
           >
             <Clock className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              Trial · {trialDaysLeft}d left
-            </span>
+            <span>Trial · {trialDaysLeft}d left</span>
           </Link>
         )}
 
@@ -301,7 +357,15 @@ export default function TopBar({
           </span>
         </Link>
 
-        {/* Notifications */}
+        {/* Offline Sync & Mobile App Install */}
+        <PwaControlMenu
+          accountId={accountId}
+          open={openMenu === "pwa"}
+          onToggle={() => toggleMenu("pwa")}
+          onClose={() => setOpenMenu(null)}
+        />
+
+        {/* Notifications + Quick Push Toggle */}
         <div className="relative">
           <button
             type="button"
@@ -341,6 +405,53 @@ export default function TopBar({
                 >
                   View all
                 </Link>
+              </div>
+
+              {/* Inline Web Push Quick Bar */}
+              <div className="px-4 py-2.5 border-b border-ink-800 bg-ink-950/50 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs text-slate-300 font-medium">
+                    <BellRing className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
+                    {pushState?.subscribed
+                      ? "Push alerts enabled"
+                      : "Device push alerts"}
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {pushState?.subscribed && (
+                      <button
+                        type="button"
+                        disabled={pushBusy}
+                        onClick={handleTestPush}
+                        className="rounded-md border border-ink-700 bg-ink-800 hover:bg-ink-700 px-2 py-1 text-[11px] text-slate-300 transition-colors duration-150"
+                      >
+                        Test
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={
+                        pushBusy || (pushState !== null && !pushState.supported)
+                      }
+                      onClick={handleTogglePush}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 disabled:opacity-50 ${
+                        pushState?.subscribed
+                          ? "border border-ink-700 bg-ink-800 text-slate-300 hover:text-slate-100"
+                          : "bg-indigo-600 hover:bg-indigo-500 text-white"
+                      }`}
+                    >
+                      {pushBusy
+                        ? "Saving…"
+                        : pushState?.subscribed
+                          ? "Disable"
+                          : "Enable"}
+                    </button>
+                  </div>
+                </div>
+                {pushError && (
+                  <p className="text-[11px] text-red-400 leading-snug">
+                    {pushError}
+                  </p>
+                )}
               </div>
 
               <div className="max-h-80 overflow-y-auto overscroll-contain divide-y divide-ink-800">
@@ -444,6 +555,15 @@ export default function TopBar({
                 Profile &amp; settings
               </Link>
               <Link
+                href="/app/settings?tab=app"
+                role="menuitem"
+                onClick={() => setOpenMenu(null)}
+                className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-slate-300 hover:bg-ink-800 hover:text-slate-100 transition-colors duration-150"
+              >
+                <Smartphone className="w-3.5 h-3.5 text-slate-400" />
+                App, offline &amp; push
+              </Link>
+              <Link
                 href="/app/security"
                 role="menuitem"
                 onClick={() => setOpenMenu(null)}
@@ -463,7 +583,12 @@ export default function TopBar({
               </Link>
 
               <div className="mt-1 pt-1 border-t border-ink-800">
-                <form action={logout}>
+                <form
+                  action={logout}
+                  onSubmit={() => {
+                    clearOfflineStorage().catch(() => {});
+                  }}
+                >
                   <button
                     type="submit"
                     role="menuitem"

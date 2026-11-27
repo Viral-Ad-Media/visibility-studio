@@ -7,6 +7,8 @@ import { createBookingLink } from "./booking";
 import { safeLogAuditEvent as logAuditEvent } from "../auditLog";
 import { finishJob } from "./finish-job";
 import { upsertBusinessInTransaction } from "../business-upsert";
+import { sendAccountPushNotification } from "../web-push";
+import { sendAccountPushNotification } from "../web-push";
 
 const MAX_ATTEMPTS = 2;
 const AUDIT_COMPLETED_USAGE_BUDGET_USD = 5;
@@ -107,6 +109,15 @@ async function maybeFinalizeAudit(auditId: number) {
       null,
       Number(cost) || 0,
     );
+    const emailsFound = businesses.filter(
+      (b) => b.email && b.email !== "not found",
+    ).length;
+    await sendAccountPushNotification(updated.account_id, {
+      title: `Audit ready: ${updated.query}`,
+      body: `${businesses.length} businesses scored · ${emailsFound} verified email${emailsFound === 1 ? "" : "s"} found.`,
+      url: `/app/audit/${auditId}`,
+      tag: `vs-audit-${auditId}`,
+    });
   }
 }
 
@@ -303,6 +314,7 @@ async function processBuildRedesign(job: JobRow) {
     null,
     estimatedCostUsd,
   );
+  await maybeNotifyCampaignReady(campaignBusinessId, job.account_id);
 }
 
 async function processCreateBookingLink(job: JobRow) {
@@ -353,6 +365,43 @@ async function processCreateBookingLink(job: JobRow) {
     null,
     estimatedCostUsd,
   );
+  await maybeNotifyCampaignReady(campaignBusinessId, job.account_id);
+}
+
+async function maybeNotifyCampaignReady(
+  campaignBusinessId: number,
+  accountId: number,
+) {
+  const row = (await db
+    .prepare(
+      `SELECT c.id AS campaign_id, c.name AS campaign_name,
+              COUNT(all_cb.id)::int AS total,
+              COALESCE(SUM(CASE WHEN all_cb.redesign_status IN ('pending', 'running')
+                                  OR all_cb.booking_status IN ('pending', 'running')
+                                THEN 1 ELSE 0 END), 0)::int AS in_flight
+       FROM vis_campaign_businesses target_cb
+       JOIN vis_campaigns c ON c.id = target_cb.campaign_id
+       JOIN vis_campaign_businesses all_cb ON all_cb.campaign_id = c.id
+       WHERE target_cb.id = ? AND c.account_id = ?
+       GROUP BY c.id, c.name`,
+    )
+    .get(campaignBusinessId, accountId)) as
+    | {
+        campaign_id: number;
+        campaign_name: string;
+        total: number;
+        in_flight: number;
+      }
+    | undefined;
+
+  if (!row || row.in_flight > 0) return;
+
+  await sendAccountPushNotification(accountId, {
+    title: `Campaign ready: ${row.campaign_name}`,
+    body: `All homepage redesign mockups and booking links (${row.total} prospect${row.total === 1 ? "" : "s"}) are ready.`,
+    url: `/app/campaigns/${row.campaign_id}`,
+    tag: `vs-campaign-${row.campaign_id}`,
+  });
 }
 
 async function campaignBusinessName(
