@@ -97,7 +97,7 @@ export default async function CampaignsPage({
             <span className="text-slate-200">Create campaign</span> — each one
             gets a homepage redesign mockup and a real booking link.
           </p>
-          <Link href="/app" className={buttonVariants()}>
+          <Link href="/app/audits" className={buttonVariants()}>
             <Megaphone />
             Go to your audits
           </Link>

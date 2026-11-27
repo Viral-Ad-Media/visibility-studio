@@ -453,15 +453,6 @@ export default function TopBar({
                 Password &amp; security
               </Link>
               <Link
-                href="/app/security"
-                role="menuitem"
-                onClick={() => setOpenMenu(null)}
-                className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-slate-300 hover:bg-ink-800 hover:text-slate-100 transition-colors duration-150"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-slate-400" />
-                Password &amp; security
-              </Link>
-              <Link
                 href="/billing"
                 role="menuitem"
                 onClick={() => setOpenMenu(null)}

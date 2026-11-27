@@ -18,54 +18,84 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-const links = [
+type NavItem = {
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  tourId: string;
+  match: (pathname: string) => boolean;
+};
+
+const navGroups: { label?: string; items: NavItem[] }[] = [
   {
-    href: "/app",
-    label: "Audits",
-    icon: LayoutDashboard,
-    tourId: "tour-nav-audits",
+    items: [
+      {
+        href: "/app",
+        label: "Overview",
+        icon: LayoutDashboard,
+        tourId: "tour-nav-overview",
+        match: (p) => p === "/app",
+      },
+    ],
   },
   {
-    href: "/app/new",
-    label: "New audit",
-    icon: SearchCheck,
-    tourId: "tour-nav-new-audit",
+    label: "Pipeline",
+    items: [
+      {
+        href: "/app/audits",
+        label: "Audits",
+        icon: SearchCheck,
+        tourId: "tour-nav-audits",
+        match: (p) => p === "/app/audits" || p.startsWith("/app/audit/"),
+      },
+      {
+        href: "/app/campaigns",
+        label: "Campaigns",
+        icon: Megaphone,
+        tourId: "tour-nav-campaigns",
+        match: (p) => p.startsWith("/app/campaigns"),
+      },
+      {
+        href: "/app/contacts",
+        label: "Contacts",
+        icon: Users,
+        tourId: "tour-nav-contacts",
+        match: (p) => p.startsWith("/app/contacts"),
+      },
+      {
+        href: "/app/emails",
+        label: "Emails",
+        icon: Send,
+        tourId: "tour-nav-emails",
+        match: (p) => p.startsWith("/app/emails"),
+      },
+    ],
   },
   {
-    href: "/app/campaigns",
-    label: "Campaigns",
-    icon: Megaphone,
-    tourId: "tour-nav-campaigns",
-  },
-  {
-    href: "/app/contacts",
-    label: "Contacts",
-    icon: Users,
-    tourId: "tour-nav-contacts",
-  },
-  {
-    href: "/app/emails",
-    label: "Emails",
-    icon: Send,
-    tourId: "tour-nav-emails",
-  },
-  {
-    href: "/app/referrals",
-    label: "Referrals",
-    icon: Gift,
-    tourId: "tour-nav-referrals",
-  },
-  {
-    href: "/app/audit-trail",
-    label: "Audit trail",
-    icon: History,
-    tourId: "tour-nav-audit-trail",
-  },
-  {
-    href: "/app/settings",
-    label: "Settings",
-    icon: Settings,
-    tourId: "tour-nav-settings",
+    label: "Workspace",
+    items: [
+      {
+        href: "/app/referrals",
+        label: "Referrals",
+        icon: Gift,
+        tourId: "tour-nav-referrals",
+        match: (p) => p.startsWith("/app/referrals"),
+      },
+      {
+        href: "/app/audit-trail",
+        label: "Audit trail",
+        icon: History,
+        tourId: "tour-nav-audit-trail",
+        match: (p) => p.startsWith("/app/audit-trail"),
+      },
+      {
+        href: "/app/settings",
+        label: "Settings",
+        icon: Settings,
+        tourId: "tour-nav-settings",
+        match: (p) => p.startsWith("/app/settings") || p.startsWith("/app/security"),
+      },
+    ],
   },
 ];
 
@@ -116,30 +146,40 @@ export default function Nav({
         )}
       </div>
 
-      <div className="flex-1 p-3 space-y-0.5 overflow-y-auto overscroll-contain">
-        {links.map(({ href, label, icon: Icon, tourId }) => {
-          const active =
-            href === "/app" ? pathname === "/app" : pathname.startsWith(href);
-          return (
-            <Link
-              key={href}
-              href={href}
-              id={!isMobile ? tourId : undefined}
-              aria-current={active ? "page" : undefined}
-              onClick={isMobile ? onMobileClose : undefined}
-              className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors duration-150 ${
-                active
-                  ? "bg-ink-800 text-slate-100 font-medium"
-                  : "text-slate-400 hover:bg-ink-800/60 hover:text-slate-200"
-              }`}
-            >
-              <Icon
-                className={`w-4 h-4 shrink-0 ${active ? "text-indigo-400" : "text-slate-500"}`}
-              />
-              {label}
-            </Link>
-          );
-        })}
+      <div className="flex-1 px-3 py-4 space-y-5 overflow-y-auto overscroll-contain">
+        {navGroups.map((group, idx) => (
+          <div key={group.label ?? `group-${idx}`} className="space-y-0.5">
+            {group.label && (
+              <div className="px-3 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500 select-none">
+                {group.label}
+              </div>
+            )}
+            {group.items.map(({ href, label, icon: Icon, tourId, match }) => {
+              const active = match(pathname);
+              return (
+                <Link
+                  key={href}
+                  href={href}
+                  id={!isMobile ? tourId : undefined}
+                  aria-current={active ? "page" : undefined}
+                  onClick={isMobile ? onMobileClose : undefined}
+                  className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors duration-150 ${
+                    active
+                      ? "bg-ink-800 text-slate-100 font-medium"
+                      : "text-slate-400 hover:bg-ink-800/60 hover:text-slate-200"
+                  }`}
+                >
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${
+                      active ? "text-indigo-400" : "text-slate-500"
+                    }`}
+                  />
+                  {label}
+                </Link>
+              );
+            })}
+          </div>
+        ))}
       </div>
 
       {isPlatformAdmin && (

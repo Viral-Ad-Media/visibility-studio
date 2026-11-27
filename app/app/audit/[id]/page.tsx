@@ -60,7 +60,7 @@ export default async function AuditPage({
     <div>
       {inProgress && <AutoRefresh />}
       <Link
-        href="/app"
+        href="/app/audits"
         className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-300"
       >
         <ArrowLeft className="w-3.5 h-3.5" />

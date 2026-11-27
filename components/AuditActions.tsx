@@ -83,7 +83,7 @@ export default function AuditActions({ audit }: Props) {
       await apiFetch(`/api/audits/${audit.id}`, {
         method: "DELETE",
       });
-      router.push("/app");
+      router.push("/app/audits");
       router.refresh();
     } catch (error) {
       setError(

@@ -8,14 +8,14 @@ const STORAGE_KEY = "vis_product_tour_dismissed";
 
 const STEPS = [
   {
-    id: "tour-nav-audits",
-    title: "Audits",
-    body: "Every audit you queue shows up here once it's ready — businesses found, scored, and ready to review.",
+    id: "tour-nav-overview",
+    title: "Overview",
+    body: "Your live workspace pulse — see active engine jobs, pipeline conversion metrics, recent audits, and campaigns in one place.",
   },
   {
-    id: "tour-nav-new-audit",
-    title: "New audit",
-    body: "Give it a niche and a location to find and audit real local businesses.",
+    id: "tour-nav-audits",
+    title: "Audits",
+    body: "Browse every niche audit or click New audit right on the page to discover, score, and draft outreach for local businesses.",
   },
   {
     id: "tour-nav-campaigns",
