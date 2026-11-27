@@ -1,10 +1,23 @@
 import { serviceDb as db } from "../db";
+import { getSiteUrl } from "../site-url";
 
 const CALENDLY_AUTH_BASE = "https://auth.calendly.com";
 const CALENDLY_API_BASE = "https://api.calendly.com";
 
+function requireCalendlyOAuthConfig(): {
+  clientId: string;
+  clientSecret: string;
+} {
+  const clientId = process.env.CALENDLY_CLIENT_ID?.trim();
+  const clientSecret = process.env.CALENDLY_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) {
+    throw new Error("Calendly OAuth credentials are not configured");
+  }
+  return { clientId, clientSecret };
+}
+
 export function calendlyRedirectUri(): string {
-  return `${process.env.NEXT_PUBLIC_SITE_URL}/api/calendly/callback`;
+  return `${getSiteUrl()}/api/calendly/callback`;
 }
 
 // Scopes must also be enabled for the OAuth app itself in the Calendly
@@ -13,8 +26,9 @@ export function calendlyRedirectUri(): string {
 const CALENDLY_SCOPES = "users:read event_types:read scheduling_links:write";
 
 export function calendlyAuthorizeUrl(state: string): string {
+  const { clientId } = requireCalendlyOAuthConfig();
   const params = new URLSearchParams({
-    client_id: process.env.CALENDLY_CLIENT_ID!,
+    client_id: clientId,
     response_type: "code",
     redirect_uri: calendlyRedirectUri(),
     scope: CALENDLY_SCOPES,
@@ -30,21 +44,22 @@ type TokenResponse = {
 };
 
 async function exchangeCode(code: string): Promise<TokenResponse> {
+  const { clientId, clientSecret } = requireCalendlyOAuthConfig();
   const res = await fetch(`${CALENDLY_AUTH_BASE}/oauth/token`, {
     method: "POST",
     signal: AbortSignal.timeout(15000),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "authorization_code",
-      client_id: process.env.CALENDLY_CLIENT_ID!,
-      client_secret: process.env.CALENDLY_CLIENT_SECRET!,
+      client_id: clientId,
+      client_secret: clientSecret,
       code,
       redirect_uri: calendlyRedirectUri(),
     }),
   });
   if (!res.ok)
     throw new Error(
-      `Calendly token exchange failed: ${res.status} ${await res.text()}`,
+      `Calendly token exchange failed (${res.status})`,
     );
   return res.json();
 }
@@ -52,20 +67,21 @@ async function exchangeCode(code: string): Promise<TokenResponse> {
 async function refreshAccessToken(
   refreshToken: string,
 ): Promise<TokenResponse> {
+  const { clientId, clientSecret } = requireCalendlyOAuthConfig();
   const res = await fetch(`${CALENDLY_AUTH_BASE}/oauth/token`, {
     method: "POST",
     signal: AbortSignal.timeout(15000),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "refresh_token",
-      client_id: process.env.CALENDLY_CLIENT_ID!,
-      client_secret: process.env.CALENDLY_CLIENT_SECRET!,
+      client_id: clientId,
+      client_secret: clientSecret,
       refresh_token: refreshToken,
     }),
   });
   if (!res.ok)
     throw new Error(
-      `Calendly token refresh failed: ${res.status} ${await res.text()}`,
+      `Calendly token refresh failed (${res.status})`,
     );
   return res.json();
 }

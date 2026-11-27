@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getStripe } from "@/lib/stripe";
+import { getStripe, ACCESS_FEE_CENTS } from "@/lib/stripe";
 import { serviceDb as db } from "@/lib/db";
 import { safeLogAuditEvent as logAuditEvent } from "@/lib/auditLog";
 
@@ -7,8 +7,7 @@ export const dynamic = "force-dynamic";
 
 // Stripe webhook — the ONLY place that grants access or adds credits.
 // Verifies the Stripe signature (never trust an unsigned request), then
-// writes via serviceDb since this runs with no browser session (RLS would
-// otherwise block it — and there's no session to impersonate anyway).
+// writes via serviceDb since this runs with no browser session.
 export async function POST(req: Request) {
   const signature = req.headers.get("stripe-signature");
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -25,11 +24,8 @@ export async function POST(req: Request) {
   let event;
   try {
     event = stripe.webhooks.constructEvent(rawBody, signature, secret);
-  } catch (err) {
-    return NextResponse.json(
-      { error: `invalid signature: ${err}` },
-      { status: 400 },
-    );
+  } catch {
+    return NextResponse.json({ error: "invalid signature" }, { status: 400 });
   }
 
   if (
@@ -42,24 +38,37 @@ export async function POST(req: Request) {
   const session = event.data.object as {
     id: string;
     amount_total: number | null;
+    currency?: string | null;
     payment_status: string | null;
     metadata: Record<string, string> | null;
   };
-  // checkout.session.completed also fires for delayed payment methods (bank
-  // debits etc.) before the money has actually cleared — only fulfill once
-  // Stripe reports it paid.
   if (session.payment_status !== "paid") {
     return NextResponse.json({
       ok: true,
       ignored: `payment_status=${session.payment_status}`,
     });
   }
+  if (session.currency && session.currency.toLowerCase() !== "usd") {
+    return NextResponse.json({ error: "Invalid currency" }, { status: 400 });
+  }
+
   const accountId = Number(session.metadata?.account_id);
   const type = session.metadata?.type;
-  if (!accountId || (type !== "access" && type !== "credits")) {
+  if (
+    !Number.isSafeInteger(accountId) ||
+    accountId <= 0 ||
+    (type !== "access" && type !== "credits")
+  ) {
     return NextResponse.json({ error: "missing metadata" }, { status: 400 });
   }
+
   const amountUsd = Number(session.metadata?.amount_usd ?? 0);
+  if (type === "access" && session.amount_total !== ACCESS_FEE_CENTS) {
+    return NextResponse.json(
+      { error: "Invalid access payment amount" },
+      { status: 400 },
+    );
+  }
   if (
     type === "credits" &&
     (!Number.isFinite(amountUsd) ||
@@ -72,11 +81,6 @@ export async function POST(req: Request) {
     );
   }
 
-  // The payment record and the grant commit together. Idempotency comes from
-  // the unique constraint on stripe_session_id — a replayed webhook is a
-  // no-op — so if they were separate writes, a crash between them would
-  // leave the payment recorded and every Stripe retry deduped, i.e. paid for
-  // but never granted.
   try {
     await db.transaction(async (tx) => {
       await tx
@@ -112,7 +116,13 @@ export async function POST(req: Request) {
   } catch (err) {
     const code = (err as { code?: string }).code;
     if (code === "23505") return NextResponse.json({ ok: true, deduped: true });
-    throw err;
+    console.error("Stripe webhook fulfillment failed", {
+      type: err instanceof Error ? err.name : "unknown",
+    });
+    return NextResponse.json(
+      { error: "Webhook processing failed" },
+      { status: 500 },
+    );
   }
 
   if (type === "access") {

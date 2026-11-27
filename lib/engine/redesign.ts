@@ -66,10 +66,14 @@ export async function generateRedesign(
     messages: [{ role: "user", content: userPrompt }],
   });
 
-  const text = response.content
+  const rawText = response.content
     .find((b): b is Anthropic.Messages.TextBlock => b.type === "text")
     ?.text?.trim();
-  if (!text) throw new Error("Claude did not return any text content for the redesign");
+  if (!rawText) throw new Error("Claude did not return any text content for the redesign");
+  const text = rawText
+    .replace(/^```(?:html)?\s*/i, "")
+    .replace(/\s*```$/, "")
+    .trim();
   if (!/^<!doctype html/i.test(text) && !/^<html/i.test(text)) {
     throw new Error("Redesign output doesn't look like a complete HTML document");
   }

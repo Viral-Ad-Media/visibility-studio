@@ -26,29 +26,25 @@ export default function TeamSection({
 
 
   async function addMember(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    setMessage(null);
     try {
-      e.preventDefault();
-      setBusy(true);
-      setError(null);
       const res = await apiFetch("/api/team", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email }),
       });
       const body = await res.json();
-      setBusy(false);
-      if (!res.ok) {
-        setError(body.error ?? "Couldn't add that member");
-        return;
-      }
       setMessage(body.message);
       setEmail("");
       router.refresh();
     } catch (error) {
-      window.alert(
+      setError(
         error instanceof Error
           ? error.message
-          : "Operation failed. Please try again.",
+          : "Couldn't add that member",
       );
     } finally {
       setBusy(false);
@@ -56,26 +52,20 @@ export default function TeamSection({
   }
 
   async function removeMember(userId: string) {
+    setBusy(true);
+    setError(null);
     try {
-      setBusy(true);
-      setError(null);
-      const res = await apiFetch("/api/team", {
+      await apiFetch("/api/team", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ user_id: userId }),
       });
-      const body = await res.json();
-      setBusy(false);
-      if (!res.ok) {
-        setError(body.error ?? "Couldn't remove that member");
-        return;
-      }
       router.refresh();
     } catch (error) {
-      window.alert(
+      setError(
         error instanceof Error
           ? error.message
-          : "Operation failed. Please try again.",
+          : "Couldn't remove that member",
       );
     } finally {
       setBusy(false);
@@ -83,9 +73,13 @@ export default function TeamSection({
   }
 
   return (
-    <div className="space-y-4">
+    <div
+      className={`grid gap-4 items-start ${
+        isOwner ? "lg:grid-cols-2" : ""
+      }`}
+    >
       <div className="card p-6 space-y-3">
-        <h2 className="text-sm font-medium text-slate-200">Members</h2>
+        <h2 className="text-base font-semibold text-slate-100">Members</h2>
         <div className="space-y-2">
           {members.map((m) => (
             <div

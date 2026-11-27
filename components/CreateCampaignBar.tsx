@@ -25,10 +25,10 @@ export default function CreateCampaignBar({
   if (selectedIds.length === 0) return null;
 
   async function create(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
     try {
-      e.preventDefault();
-      setBusy(true);
-      setError(null);
       const res = await apiFetch("/api/campaigns", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -38,19 +38,12 @@ export default function CreateCampaignBar({
           business_ids: selectedIds,
         }),
       });
-      setBusy(false);
-      if (!res.ok) {
-        setError((await res.json()).error ?? "Failed to create campaign");
-        return;
-      }
       const { id } = await res.json();
       onCreated();
       router.push(`/app/campaigns/${id}`);
     } catch (error) {
-      window.alert(
-        error instanceof Error
-          ? error.message
-          : "Operation failed. Please try again.",
+      setError(
+        error instanceof Error ? error.message : "Failed to create campaign",
       );
     } finally {
       setBusy(false);

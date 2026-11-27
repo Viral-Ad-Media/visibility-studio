@@ -12,29 +12,34 @@ export default async function CampaignPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  const id = Number((await params).id);
+  if (!Number.isSafeInteger(id) || id <= 0) notFound();
   const campaign = (await db
     .prepare("SELECT * FROM vis_campaigns WHERE id = ?")
-    .get(Number((await params).id))) as Campaign | undefined;
+    .get(id)) as Campaign | undefined;
   if (!campaign) notFound();
 
-  const audit = (await db
-    .prepare("SELECT id, query FROM vis_audits WHERE id = ?")
-    .get(campaign.audit_id)) as { id: number; query: string } | undefined;
-
-  const rows = (await db
-    .prepare(
-      `SELECT cb.id, cb.campaign_id, cb.business_id, cb.stage,
-              cb.redesign_status, cb.redesign_error,
-              cb.booking_status, cb.booking_link, cb.booking_event_type, cb.booking_error,
-              cb.created_at, cb.updated_at,
-              b.name, b.category, b.location, b.website, b.maps_url, b.phone, b.email,
-              b.priority, b.outreach_subject, b.outreach_email
-       FROM vis_campaign_businesses cb
-       JOIN vis_businesses b ON b.id = cb.business_id
-       WHERE cb.campaign_id = ?
-       ORDER BY cb.id`,
-    )
-    .all(campaign.id)) as CampaignBusinessRow[];
+  const [audit, rows] = await Promise.all([
+    db
+      .prepare("SELECT id, query FROM vis_audits WHERE id = ?")
+      .get(campaign.audit_id) as Promise<
+      { id: number; query: string } | undefined
+    >,
+    db
+      .prepare(
+        `SELECT cb.id, cb.campaign_id, cb.business_id, cb.stage,
+                cb.redesign_status, cb.redesign_error,
+                cb.booking_status, cb.booking_link, cb.booking_event_type, cb.booking_error,
+                cb.created_at, cb.updated_at,
+                b.name, b.category, b.location, b.website, b.maps_url, b.phone, b.email,
+                b.priority, b.outreach_subject, b.outreach_email
+         FROM vis_campaign_businesses cb
+         JOIN vis_businesses b ON b.id = cb.business_id
+         WHERE cb.campaign_id = ?
+         ORDER BY cb.id`,
+      )
+      .all(campaign.id) as Promise<CampaignBusinessRow[]>,
+  ]);
 
   const inFlight = rows.some(
     (r) =>

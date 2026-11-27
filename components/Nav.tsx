@@ -1,8 +1,6 @@
 "use client";
-import { Button } from "@/components/ui/button";
-import AccountMenu from "@/components/AccountMenu";
 
-import { useState } from "react";
+import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -11,20 +9,14 @@ import {
   Radar,
   Megaphone,
   Settings,
-  LogOut,
   History,
-  Wallet,
-  Clock,
   Users,
   Send,
   Gift,
   ShieldAlert,
-  Menu,
   X,
 } from "lucide-react";
-import { logout } from "@/app/(auth)/actions";
-import ProductTour from "./ProductTour";
-import ThemeToggle from "./ThemeToggle";
+import { Button } from "@/components/ui/button";
 
 const links = [
   {
@@ -78,57 +70,53 @@ const links = [
 ];
 
 export default function Nav({
-  creditBalance,
-  onTrial,
-  trialDaysLeft,
   isPlatformAdmin,
+  mobileOpen,
+  onMobileClose,
 }: {
-  creditBalance: number;
-  onTrial: boolean;
-  trialDaysLeft: number;
   isPlatformAdmin?: boolean;
+  mobileOpen: boolean;
+  onMobileClose: () => void;
 }) {
   const pathname = usePathname();
-  const [open, setOpen] = useState(false);
-  return (
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onMobileClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileOpen, onMobileClose]);
+
+  const navContent = (isMobile: boolean) => (
     <>
-      <div className="md:hidden sticky top-0 z-30 flex h-14 items-center justify-between border-b border-ink-700 bg-ink-900/95 px-4 backdrop-blur">
-        <Link href="/app" className="flex items-center gap-2">
-          <Radar className="w-5 h-5 text-indigo-400" />
-          <span className="font-bold text-slate-100">Visibility Studio</span>
-        </Link>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-expanded={open}
-          aria-controls="cockpit-navigation"
-          aria-label={open ? "Close menu" : "Open menu"}
-          onClick={() => setOpen(!open)}
-          className="h-10 w-10 text-slate-300"
-        >
-          {open ? <X /> : <Menu />}
-        </Button>
-      </div>
-      <nav
-        id="cockpit-navigation"
-        aria-label="App navigation"
-        className={`${open ? "flex" : "hidden"} md:flex w-full md:w-60 shrink-0 border-b md:border-b-0 md:border-r border-ink-700 bg-ink-900 p-4 flex-col gap-1 md:sticky md:top-0 md:h-screen md:overflow-y-auto`}
-      >
+      <div className="flex h-14 items-center justify-between px-4 border-b border-ink-700 shrink-0">
         <Link
           href="/"
-          className="hidden md:flex items-center gap-2.5 px-2 py-3 mb-4"
+          onClick={isMobile ? onMobileClose : undefined}
+          className="flex items-center gap-2.5"
         >
-          <Radar className="w-6 h-6 text-indigo-400" />
-          <div>
-            <div className="font-bold text-slate-100 leading-tight">
-              Visibility Studio
-            </div>
-            <div className="text-xs text-slate-500 leading-tight">
-              Prospect audit engine
-            </div>
-          </div>
+          <Radar className="w-5 h-5 text-indigo-400 shrink-0" />
+          <span className="font-bold text-sm text-slate-100 tracking-tight">
+            Visibility Studio
+          </span>
         </Link>
+        {isMobile && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={onMobileClose}
+            aria-label="Close navigation menu"
+            className="h-9 w-9 text-slate-400 hover:text-slate-100"
+          >
+            <X className="w-4 h-4" />
+          </Button>
+        )}
+      </div>
+
+      <div className="flex-1 p-3 space-y-0.5 overflow-y-auto overscroll-contain">
         {links.map(({ href, label, icon: Icon, tourId }) => {
           const active =
             href === "/app" ? pathname === "/app" : pathname.startsWith(href);
@@ -136,75 +124,66 @@ export default function Nav({
             <Link
               key={href}
               href={href}
-              id={tourId}
+              id={!isMobile ? tourId : undefined}
               aria-current={active ? "page" : undefined}
-              onClick={() => setOpen(false)}
-              className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
+              onClick={isMobile ? onMobileClose : undefined}
+              className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors duration-150 ${
                 active
-                  ? "bg-ink-700 text-slate-100 font-medium"
-                  : "text-slate-400 hover:bg-ink-800 hover:text-slate-200"
+                  ? "bg-ink-800 text-slate-100 font-medium"
+                  : "text-slate-400 hover:bg-ink-800/60 hover:text-slate-200"
               }`}
             >
               <Icon
-                className={`w-4 h-4 shrink-0 ${active ? "text-indigo-400" : ""}`}
+                className={`w-4 h-4 shrink-0 ${active ? "text-indigo-400" : "text-slate-500"}`}
               />
               {label}
             </Link>
           );
         })}
-        <div className="mt-6 md:mt-auto pt-4 space-y-2 border-t border-ink-700">
-          {isPlatformAdmin && (
-            <Link
-              href="/admin"
-              className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-rose-300 bg-rose-500/10 hover:bg-rose-500/15"
-              title="Cross-tenant platform admin dashboard"
-            >
-              <ShieldAlert className="w-4 h-4 shrink-0" />
-              Admin
-            </Link>
-          )}
-          {onTrial && (
-            <Link
-              href="/billing"
-              className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-amber-300 bg-amber-500/10 hover:bg-amber-500/15"
-              title="Free trial — click to manage billing"
-            >
-              <Clock className="w-4 h-4 shrink-0" />
-              <span>
-                Trial: {trialDaysLeft} {trialDaysLeft === 1 ? "day" : "days"}{" "}
-                left
-              </span>
-            </Link>
-          )}
+      </div>
+
+      {isPlatformAdmin && (
+        <div className="p-3 border-t border-ink-700 shrink-0">
           <Link
-            href="/billing"
-            id="tour-nav-billing"
-            className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-slate-400 bg-ink-800/50 hover:bg-ink-800"
-            title="Credit balance funding audit/campaign job cost — click to top up"
+            href="/admin"
+            onClick={isMobile ? onMobileClose : undefined}
+            className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-rose-300 bg-rose-500/10 hover:bg-rose-500/15 transition-colors duration-150"
+            title="Cross-tenant platform admin dashboard"
           >
-            <Wallet className="w-4 h-4 shrink-0" />
-            <span>
-              Credit balance:{" "}
-              <span className="text-slate-200 font-medium tabular-nums">
-                ${creditBalance.toFixed(2)}
-              </span>
-            </span>
+            <ShieldAlert className="w-4 h-4 shrink-0" />
+            Admin
           </Link>
-          <ThemeToggle variant="row" />
-          <form action={logout}>
-            <Button type="submit" variant="ghost" className="h-auto justify-start w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-slate-400 hover:bg-ink-800 hover:text-slate-200">
-              <LogOut className="w-4 h-4" />
-              Log out
-            </Button>
-          </form>
-          <div className="px-3 pb-1 text-xs text-slate-500 leading-relaxed">
-            Audits and campaigns run automatically — no need to run anything
-            yourself.
-          </div>
         </div>
-        <AccountMenu />
-        <ProductTour />
+      )}
+    </>
+  );
+
+  return (
+    <>
+      <nav
+        id="cockpit-navigation"
+        aria-label="App navigation"
+        className="hidden md:flex w-56 shrink-0 border-r border-ink-700 bg-ink-900 flex-col sticky top-0 h-screen"
+      >
+        {navContent(false)}
       </nav>
+
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-50 md:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobile navigation"
+        >
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            onClick={onMobileClose}
+          />
+          <nav className="relative z-10 flex w-64 max-w-[80vw] h-full flex-col bg-ink-900 border-r border-ink-700 shadow-2xl">
+            {navContent(true)}
+          </nav>
+        </div>
+      )}
     </>
   );
 }

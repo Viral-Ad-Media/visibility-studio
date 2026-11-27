@@ -11,7 +11,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import type { Business } from "@/lib/shared";
-import { CRM_STATUSES } from "@/lib/shared";
+import { CRM_STATUSES, safeExternalUrl } from "@/lib/shared";
 import StatusSelect from "@/components/StatusSelect";
 import CreateCampaignBar from "@/components/CreateCampaignBar";
 import StatusBadge from "@/components/StatusBadge";
@@ -116,6 +116,8 @@ function Row({
   }
 
   const hasEmail = b.email && b.email !== "not found";
+  const safeWebsite = safeExternalUrl(b.website);
+  const safeMapsUrl = safeExternalUrl(b.maps_url);
 
   return (
     <div className="card overflow-hidden">
@@ -165,21 +167,21 @@ function Row({
       {open && (
         <div className="border-t border-ink-700 p-5 space-y-5">
           <div className="flex flex-wrap items-center gap-2">
-            {b.website && (
+            {safeWebsite && (
               <a
-                href={b.website}
+                href={safeWebsite}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="flex items-center gap-1.5 text-xs bg-ink-800 hover:bg-ink-700 border border-ink-700 text-slate-300 px-2.5 py-1.5 rounded-lg"
               >
                 <ExternalLink className="w-3.5 h-3.5" /> Website
               </a>
             )}
-            {b.maps_url && (
+            {safeMapsUrl && (
               <a
-                href={b.maps_url}
+                href={safeMapsUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="flex items-center gap-1.5 text-xs bg-ink-800 hover:bg-ink-700 border border-ink-700 text-slate-300 px-2.5 py-1.5 rounded-lg"
               >
                 <ExternalLink className="w-3.5 h-3.5" /> Maps

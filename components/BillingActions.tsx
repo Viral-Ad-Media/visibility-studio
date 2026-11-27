@@ -64,25 +64,19 @@ export function StartTrialButton() {
         variant="outline"
         disabled={busy}
         onClick={async () => {
+          setBusy(true);
+          setError(null);
           try {
-            setBusy(true);
-            setError(null);
-            const res = await apiFetch("/api/billing/start-trial", {
+            await apiFetch("/api/billing/start-trial", {
               method: "POST",
             });
-            setBusy(false);
-            if (!res.ok) {
-              const body = await res.json().catch(() => ({}));
-              setError(body.error ?? "Couldn't start the trial");
-              return;
-            }
             router.push("/app");
             router.refresh();
           } catch (error) {
-            window.alert(
+            setError(
               error instanceof Error
                 ? error.message
-                : "Operation failed. Please try again.",
+                : "Couldn't start the trial",
             );
           } finally {
             setBusy(false);

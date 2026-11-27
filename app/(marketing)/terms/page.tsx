@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import {
   ACCESS_FEE_USD,
   CREDIT_PACKS,
@@ -6,6 +7,10 @@ import {
   REFUND_WINDOW_DAYS,
   formatUsd,
 } from "@/lib/pricing";
+
+export const metadata: Metadata = {
+  title: "Terms & Conditions",
+};
 
 const SECTIONS = [
   {

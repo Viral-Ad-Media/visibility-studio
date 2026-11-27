@@ -2,6 +2,7 @@ import { Gift } from "lucide-react";
 import Pagination from "@/components/Pagination";
 import { pageNumber, PAGE_SIZE } from "@/lib/pagination";
 import db, { serviceDb, getCurrentAccountId } from "@/lib/db";
+import { getSiteUrl } from "@/lib/site-url";
 import ReferralLinkCard from "@/components/ReferralLinkCard";
 
 export const dynamic = "force-dynamic";
@@ -23,31 +24,30 @@ export default async function ReferralsPage({
   const page = pageNumber((await searchParams).page);
   const accountId = await getCurrentAccountId();
 
-  const account = (await db
-    .prepare("SELECT referral_code FROM vis_accounts WHERE id = ?")
-    .get(accountId)) as { referral_code: string };
-
-  const referrals = (await serviceDb
-    .prepare(
-      `SELECT r.id, r.status, r.reward_usd, r.created_at, r.rewarded_at, a.name AS referred_name
-       FROM vis_referrals r
-       JOIN vis_accounts a ON a.id = r.referred_account_id
-       WHERE r.referrer_account_id = ?
-       ORDER BY r.id DESC LIMIT 51 OFFSET ?`,
-    )
-    .all(accountId, (page - 1) * PAGE_SIZE)) as ReferralRow[];
+  const [account, referrals, totals] = await Promise.all([
+    db
+      .prepare("SELECT referral_code FROM vis_accounts WHERE id = ?")
+      .get(accountId) as Promise<{ referral_code: string }>,
+    serviceDb
+      .prepare(
+        `SELECT r.id, r.status, r.reward_usd, r.created_at, r.rewarded_at, a.name AS referred_name
+         FROM vis_referrals r
+         JOIN vis_accounts a ON a.id = r.referred_account_id
+         WHERE r.referrer_account_id = ?
+         ORDER BY r.id DESC LIMIT 51 OFFSET ?`,
+      )
+      .all(accountId, (page - 1) * PAGE_SIZE) as Promise<ReferralRow[]>,
+    serviceDb
+      .prepare(
+        "SELECT count(*) AS count, COALESCE(sum(reward_usd) FILTER (WHERE status='rewarded'),0) AS earned FROM vis_referrals WHERE referrer_account_id=?",
+      )
+      .get(accountId),
+  ]);
   const hasMore = referrals.length > PAGE_SIZE;
   referrals.splice(PAGE_SIZE);
-
-  const totals = await serviceDb
-    .prepare(
-      "SELECT count(*) AS count, COALESCE(sum(reward_usd) FILTER (WHERE status='rewarded'),0) AS earned FROM vis_referrals WHERE referrer_account_id=?",
-    )
-    .get(accountId);
   const totalEarned = Number(totals?.earned ?? 0);
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "";
-  const referralLink = `${siteUrl}/signup?ref=${account.referral_code}`;
+  const referralLink = `${getSiteUrl()}/signup?ref=${account.referral_code}`;
 
   return (
     <div>

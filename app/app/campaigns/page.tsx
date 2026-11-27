@@ -54,19 +54,23 @@ export default async function CampaignsPage({
   // into result on completion). Filtered to JSON-shaped results only — a job
   // can fail with a plain-string message instead, which would blow up the
   // ::json cast.
-  const costs = (await db
-    .prepare(
-      `SELECT (payload::json->>'campaign_id')::bigint AS campaign_id,
-              SUM(COALESCE((result::json->>'estimated_cost_usd')::numeric, 0)) AS cost
-       FROM vis_jobs
-       WHERE type IN ('build_redesign','create_booking_link') AND result LIKE '{%'
-         AND (payload::json->>'campaign_id')::bigint = ANY(?)
-       GROUP BY 1`,
-    )
-    .all([campaigns.map((c) => c.id)])) as {
-    campaign_id: number;
-    cost: number;
-  }[];
+  const campaignIds = campaigns.map((c) => c.id);
+  const costs =
+    campaignIds.length === 0
+      ? []
+      : ((await db
+          .prepare(
+            `SELECT (payload::json->>'campaign_id')::bigint AS campaign_id,
+                    SUM(COALESCE((result::json->>'estimated_cost_usd')::numeric, 0)) AS cost
+             FROM vis_jobs
+             WHERE type IN ('build_redesign','create_booking_link') AND status = 'done' AND result LIKE '{%'
+               AND (payload::json->>'campaign_id')::bigint = ANY(?)
+             GROUP BY 1`,
+          )
+          .all([campaignIds])) as {
+          campaign_id: number;
+          cost: number;
+        }[]);
   const costByCampaign = new Map(
     costs.map((c) => [c.campaign_id, Number(c.cost)]),
   );

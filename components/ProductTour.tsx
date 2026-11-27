@@ -15,7 +15,7 @@ const STEPS = [
   {
     id: "tour-nav-new-audit",
     title: "New audit",
-    body: "Give it a niche and a location. It finds real local businesses and audits each one automatically — nothing to run yourself.",
+    body: "Give it a niche and a location to find and audit real local businesses.",
   },
   {
     id: "tour-nav-campaigns",
@@ -78,15 +78,23 @@ export default function ProductTour() {
     setStepIndex(null);
   }
 
-  if (stepIndex === null || !rect) return null;
+  if (stepIndex === null || !rect || rect.width === 0 || rect.height === 0) {
+    return null;
+  }
   const step = STEPS[stepIndex];
   const isLast = stepIndex === STEPS.length - 1;
 
-  // Anchors are all in the sidebar — position the card just to the right
-  // of the highlighted item, vertically centered on it, clamped so it
-  // never runs off the bottom of the viewport.
-  const top = Math.min(Math.max(rect.top - 8, 8), window.innerHeight - 200);
-  const left = rect.right + 12;
+  // Sidebar anchors open to the right of the link; top-bar anchors open below.
+  const isTopBarAnchor = rect.left >= 260;
+  const top = isTopBarAnchor
+    ? Math.min(rect.bottom + 12, window.innerHeight - 200)
+    : Math.min(Math.max(rect.top - 8, 8), window.innerHeight - 200);
+  const left = isTopBarAnchor
+    ? Math.min(
+        Math.max(rect.right - 288, 8),
+        Math.max(8, window.innerWidth - 296),
+      )
+    : Math.min(rect.right + 12, Math.max(8, window.innerWidth - 296));
 
   return (
     <>

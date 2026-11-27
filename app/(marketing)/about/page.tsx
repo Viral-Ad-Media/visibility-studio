@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "About",
+  description:
+    "How Visibility Studio researches local businesses, cites every finding, and keeps outreach delivery human.",
+};
+
 const PRINCIPLES = [
   {
     title: "Never fabricate a fact",

@@ -32,9 +32,11 @@ export default async function AuditPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  const id = Number((await params).id);
+  if (!Number.isSafeInteger(id) || id <= 0) notFound();
   const audit = (await db
     .prepare("SELECT * FROM vis_audits WHERE id = ?")
-    .get(Number((await params).id))) as Audit | undefined;
+    .get(id)) as Audit | undefined;
   if (!audit) notFound();
 
   const businesses = (

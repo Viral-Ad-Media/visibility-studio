@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import {
   ACCESS_FEE_USD,
   CREDIT_PACKS,
@@ -6,6 +7,12 @@ import {
   EST_COST_PER_AUDITED_BUSINESS_LABEL,
   formatUsd,
 } from "@/lib/pricing";
+
+export const metadata: Metadata = {
+  title: "FAQ",
+  description:
+    "Answers to common questions about Visibility Studio audits, sourced contact discovery, redesign concepts, booking links, and usage credits.",
+};
 
 const PACK_LABELS = CREDIT_PACKS.map((p) => p.label);
 

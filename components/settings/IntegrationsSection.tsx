@@ -14,7 +14,7 @@ export default function IntegrationsSection({
   settings: Record<string, string>;
 }) {
   return (
-    <div className="space-y-4">
+    <div className="grid gap-4 lg:grid-cols-2 items-start">
       <CalendlyConnect connected={calendlyConnected} name={calendlyName} />
       <SettingsForm initial={settings} eventTypes={eventTypes} calendlyConnected={calendlyConnected} />
     </div>

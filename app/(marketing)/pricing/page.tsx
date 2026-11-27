@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+
+export const metadata: Metadata = {
+  title: "Pricing",
+  description:
+    "Try Visibility Studio free for 30 days with $20 of starter credit, then unlock lifetime access for a one-time fee with pay-as-you-go usage credits.",
+};
 import { Check, Clock, ShieldCheck, Wallet } from "lucide-react";
 import {
   ACCESS_FEE_USD,

@@ -46,11 +46,11 @@ export default function AuditActions({ audit }: Props) {
   }, [editing]);
 
   async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
     try {
-      e.preventDefault();
-      setBusy(true);
-      setError(null);
-      const res = await apiFetch(`/api/audits/${audit.id}`, {
+      await apiFetch(`/api/audits/${audit.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -60,18 +60,11 @@ export default function AuditActions({ audit }: Props) {
           notes,
         }),
       });
-      setBusy(false);
-      if (!res.ok) {
-        setError((await res.json()).error ?? "Failed to save");
-        return;
-      }
       setEditing(false);
       router.refresh();
     } catch (error) {
-      window.alert(
-        error instanceof Error
-          ? error.message
-          : "Operation failed. Please try again.",
+      setError(
+        error instanceof Error ? error.message : "Failed to save changes",
       );
     } finally {
       setBusy(false);
@@ -79,28 +72,22 @@ export default function AuditActions({ audit }: Props) {
   }
 
   async function remove() {
+    if (!confirming) {
+      setConfirming(true);
+      setTimeout(() => setConfirming(false), 10000);
+      return;
+    }
+    setBusy(true);
+    setError(null);
     try {
-      if (!confirming) {
-        setConfirming(true);
-        setTimeout(() => setConfirming(false), 10000);
-        return;
-      }
-      setBusy(true);
-      const res = await apiFetch(`/api/audits/${audit.id}`, {
+      await apiFetch(`/api/audits/${audit.id}`, {
         method: "DELETE",
       });
-      setBusy(false);
-      if (!res.ok) {
-        setError((await res.json()).error ?? "Failed to delete");
-        return;
-      }
       router.push("/app");
       router.refresh();
     } catch (error) {
-      window.alert(
-        error instanceof Error
-          ? error.message
-          : "Operation failed. Please try again.",
+      setError(
+        error instanceof Error ? error.message : "Failed to delete audit",
       );
     } finally {
       setBusy(false);

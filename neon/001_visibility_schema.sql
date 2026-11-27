@@ -218,6 +218,12 @@ insert into public.vis_platform_admins (user_id)
 select distinct au.user_id from public.vis_account_users au
 join public.vis_accounts a on a.id = au.account_id
 where a.is_platform_admin and au.role = 'owner';
+insert into public.vis_platform_admins (user_id)
+select id from public.vis_users
+where lower(email) = 'viraladmediacontent@gmail.com'
+  and email_confirmed_at is not null
+  and disabled_at is null
+on conflict (user_id) do nothing;
 
 create table public.vis_team_invites (
   account_id bigint not null references public.vis_accounts(id) on delete cascade,

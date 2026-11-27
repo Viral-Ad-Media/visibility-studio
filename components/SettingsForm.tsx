@@ -26,29 +26,22 @@ export default function SettingsForm({
   const [error, setError] = useState<string | null>(null);
 
   async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setSaved(false);
+    setError(null);
     try {
-      e.preventDefault();
-      setBusy(true);
-      setSaved(false);
-      setError(null);
-      const res = await apiFetch("/api/settings", {
+      await apiFetch("/api/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ calendly_event_type_uri: calendlyEventTypeUri }),
       });
-      setBusy(false);
-      if (!res.ok) {
-        setError("Couldn't save — try again");
-        return;
-      }
       setSaved(true);
       router.refresh();
       setTimeout(() => setSaved(false), 2000);
     } catch (error) {
-      window.alert(
-        error instanceof Error
-          ? error.message
-          : "Operation failed. Please try again.",
+      setError(
+        error instanceof Error ? error.message : "Couldn't save — try again",
       );
     } finally {
       setBusy(false);

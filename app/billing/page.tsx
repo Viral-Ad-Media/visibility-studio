@@ -7,9 +7,10 @@ import {
   Clock,
   ShieldCheck,
   Rocket,
+  Wallet,
 } from "lucide-react";
 import { getAuthenticatedUser } from "@/lib/auth";
-import db, { getCurrentAccountId } from "@/lib/db";
+import db, { getRequestAccount } from "@/lib/db";
 import { getCreditBalance } from "@/lib/billing";
 import { hasAppAccess, type Account } from "@/lib/shared";
 import {
@@ -45,15 +46,18 @@ export default async function BillingPage({
   const user = await getAuthenticatedUser();
   if (!user) redirect("/login");
 
-  const accountId = await getCurrentAccountId();
+  const { accountId } = await getRequestAccount();
+  if (!accountId) redirect("/onboarding");
+
   const [account, creditBalance] = await Promise.all([
     db
       .prepare(
         "SELECT id, name, access_granted, trial_ends_at FROM vis_accounts WHERE id = ?",
       )
-      .get(accountId) as Promise<Account>,
+      .get(accountId) as Promise<Account | undefined>,
     getCreditBalance(accountId),
   ]);
+  if (!account) redirect("/onboarding");
 
   const onTrial = hasAppAccess(account) && !account.access_granted;
   const trialEligible = !account.access_granted && !account.trial_ends_at;
@@ -81,29 +85,35 @@ export default async function BillingPage({
         <AccountMenu />
 
         {searchParams.success && (
-          <div className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-300">
+          <div className="mt-4 mb-4 flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-300">
             <CheckCircle2 className="h-4 w-4" /> Payment received — this updates
             within a few seconds.
           </div>
         )}
         {searchParams.canceled && (
-          <div className="mb-4 flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-red-300">
+          <div className="mt-4 mb-4 flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-red-300">
             <XCircle className="h-4 w-4" /> Checkout canceled.
           </div>
         )}
 
         {!account.access_granted ? (
-          <div className="space-y-4">
+          <div className="mt-4 space-y-4">
             {onTrial && (
-              <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
-                <Clock className="h-4 w-4" /> Free trial active —{" "}
-                {trialDaysLeft} {trialDaysLeft === 1 ? "day" : "days"} left.{" "}
-                <Link href="/app" className="underline">
-                  Go to app
-                </Link>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
+                <div className="flex items-center gap-2">
+                  <Clock className="h-4 w-4 shrink-0" /> Free trial active —{" "}
+                  {trialDaysLeft} {trialDaysLeft === 1 ? "day" : "days"} left.{" "}
+                  <Link href="/app" className="underline">
+                    Go to app
+                  </Link>
+                </div>
+                <div className="flex items-center gap-1.5 text-xs text-slate-300 tabular-nums">
+                  <Wallet className="h-3.5 w-3.5 text-slate-400" />
+                  Balance: ${creditBalance.toFixed(2)}
+                </div>
               </div>
             )}
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className={`grid gap-4 ${trialEligible ? "sm:grid-cols-2" : ""}`}>
               {trialEligible && (
                 <Card>
                   <CardHeader>
@@ -165,7 +175,7 @@ export default async function BillingPage({
             </div>
           </div>
         ) : (
-          <div className="space-y-5">
+          <div className="mt-4 space-y-5">
             <Card className="text-center">
               <CardContent className="pt-6">
                 <div className="flex items-center justify-center gap-2">

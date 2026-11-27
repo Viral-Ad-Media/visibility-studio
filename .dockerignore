@@ -11,6 +11,7 @@ tests
 vitest.config.mts
 *.tsbuildinfo
 .DS_Store
+._*
 npm-debug.log*
 
 # Docs — not needed to build the app

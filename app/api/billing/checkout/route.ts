@@ -1,16 +1,10 @@
 import { z } from "zod";
-import {
-  apiRoute,
-  parseBody,
-  parseId,
-  auditInput,
-  positiveId,
-  idList,
-} from "@/lib/api";
+import { apiRoute, parseBody, ApiError } from "@/lib/api";
 import { NextResponse } from "next/server";
-import { getCurrentAccountId } from "@/lib/db";
+import db, { getCurrentAccountId } from "@/lib/db";
 import { getAuthenticatedUser } from "@/lib/auth";
 import { getStripe, ACCESS_FEE_CENTS, CREDIT_PACKS } from "@/lib/stripe";
+import { getSiteUrl } from "@/lib/site-url";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +32,15 @@ async function POSTHandler(req: Request) {
     amountUsd?: number;
   };
   if (body.type === "access") {
+    const account = (await db
+      .prepare("SELECT access_granted FROM vis_accounts WHERE id = ?")
+      .get(accountId)) as { access_granted: boolean } | undefined;
+    if (account?.access_granted) {
+      throw new ApiError(
+        "Software access is already unlocked for this account",
+        409,
+      );
+    }
     lineItem = {
       name: "Visibility Studio — Access",
       cents: ACCESS_FEE_CENTS,
@@ -65,6 +68,7 @@ async function POSTHandler(req: Request) {
     );
   }
 
+  const siteUrl = getSiteUrl(new URL(req.url).origin);
   const stripe = getStripe();
   const session = await stripe.checkout.sessions.create({
     mode: "payment",
@@ -84,8 +88,8 @@ async function POSTHandler(req: Request) {
       type: lineItem.type,
       amount_usd: lineItem.amountUsd ? String(lineItem.amountUsd) : "",
     },
-    success_url: `${process.env.NEXT_PUBLIC_SITE_URL}/billing?success=1`,
-    cancel_url: `${process.env.NEXT_PUBLIC_SITE_URL}/billing?canceled=1`,
+    success_url: `${siteUrl}/billing?success=1`,
+    cancel_url: `${siteUrl}/billing?canceled=1`,
   });
 
   return NextResponse.json({ url: session.url });

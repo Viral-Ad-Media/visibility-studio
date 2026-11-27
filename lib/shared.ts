@@ -157,3 +157,29 @@ export function hasAppAccess(
   if (account.access_granted) return true;
   return !!account.trial_ends_at && new Date(account.trial_ends_at) > new Date();
 }
+
+/**
+ * Validates untrusted external URLs (scraped websites, maps links, booking URLs).
+ * Rejects dangerous protocols (`javascript:`, `data:`, `vbscript:`, `file:`)
+ * and normalizes bare hostnames (`example.com` -> `https://example.com/`).
+ */
+export function safeExternalUrl(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === "not found") return null;
+  const hasScheme = /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed);
+  const candidate = hasScheme
+    ? trimmed
+    : `https://${trimmed.replace(/^\/+/, "")}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return hasScheme ? trimmed : parsed.toString();
+  } catch {
+    return null;
+  }
+}

@@ -13,7 +13,7 @@ import {
   Loader2,
 } from "lucide-react";
 import type { CampaignBusinessRow } from "@/lib/shared";
-import { CAMPAIGN_STAGES } from "@/lib/shared";
+import { CAMPAIGN_STAGES, safeExternalUrl } from "@/lib/shared";
 import StatusSelect from "@/components/StatusSelect";
 import StatusBadge from "@/components/StatusBadge";
 
@@ -139,12 +139,15 @@ function Row({ r }: { r: CampaignBusinessRow }) {
   }
 
   const hasEmail = r.email && r.email !== "not found";
+  const safeWebsite = safeExternalUrl(r.website);
+  const safeMapsUrl = safeExternalUrl(r.maps_url);
+  const safeBookingLink = safeExternalUrl(r.booking_link);
   const readyToSendEmail =
     r.outreach_email &&
     (r.outreach_subject ? `Subject: ${r.outreach_subject}\n\n` : "") +
       r.outreach_email +
-      (r.booking_status === "ready" && r.booking_link
-        ? `\n\nPick a time that works: ${r.booking_link}`
+      (r.booking_status === "ready" && safeBookingLink
+        ? `\n\nPick a time that works: ${safeBookingLink}`
         : "");
 
   return (
@@ -178,21 +181,21 @@ function Row({ r }: { r: CampaignBusinessRow }) {
       {open && (
         <div className="border-t border-ink-700 p-5 space-y-5">
           <div className="flex flex-wrap items-center gap-2">
-            {r.website && (
+            {safeWebsite && (
               <a
-                href={r.website}
+                href={safeWebsite}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="flex items-center gap-1.5 text-xs bg-ink-800 hover:bg-ink-700 border border-ink-700 text-slate-300 px-2.5 py-1.5 rounded-lg"
               >
                 <ExternalLink className="w-3.5 h-3.5" /> Live site
               </a>
             )}
-            {r.maps_url && (
+            {safeMapsUrl && (
               <a
-                href={r.maps_url}
+                href={safeMapsUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="flex items-center gap-1.5 text-xs bg-ink-800 hover:bg-ink-700 border border-ink-700 text-slate-300 px-2.5 py-1.5 rounded-lg"
               >
                 <ExternalLink className="w-3.5 h-3.5" /> Maps
@@ -256,17 +259,17 @@ function Row({ r }: { r: CampaignBusinessRow }) {
                 </div>
                 <JobBadge label="Link" status={r.booking_status} />
               </div>
-              {r.booking_status === "ready" && r.booking_link && (
+              {r.booking_status === "ready" && safeBookingLink && (
                 <div className="flex items-center gap-2 flex-wrap">
                   <a
-                    href={r.booking_link}
+                    href={safeBookingLink}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="text-xs text-indigo-400 hover:underline truncate"
                   >
-                    {r.booking_link}
+                    {safeBookingLink}
                   </a>
-                  <CopyButton text={r.booking_link} label="Copy link" />
+                  <CopyButton text={safeBookingLink} label="Copy link" />
                 </div>
               )}
               {r.booking_event_type && (

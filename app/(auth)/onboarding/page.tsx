@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { SearchCheck, Megaphone, Sparkles } from "lucide-react";
 import { createAccount } from "../actions";
+import { getAuthenticatedUser } from "@/lib/auth";
 import { Field, FormMessage, inputClass as input } from "@/components/ui/field";
 import { buttonVariants } from "@/components/ui/button";
 
@@ -12,6 +14,8 @@ export default async function OnboardingPage({
 }: {
   searchParams: Promise<{ error?: string; step?: string; ref?: string }>;
 }) {
+  const user = await getAuthenticatedUser();
+  if (!user) redirect("/login");
   const searchParams = await searchParamsPromise;
   if (searchParams.step === "2") {
     return (
@@ -69,7 +73,7 @@ export default async function OnboardingPage({
           <div className="text-sm text-slate-300">
             <span className="text-slate-100 font-medium">Queue an audit</span> —
             give it a niche and location, and it finds and audits real local
-            businesses automatically. No need to run anything yourself.
+            businesses.
           </div>
         </li>
         <li className="flex items-start gap-3">

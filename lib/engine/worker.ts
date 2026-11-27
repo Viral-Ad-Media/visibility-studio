@@ -96,7 +96,7 @@ async function maybeFinalizeAudit(auditId: number) {
       .prepare(
         `SELECT SUM(COALESCE((result::json->>'estimated_cost_usd')::numeric, 0)) AS cost
          FROM vis_jobs
-         WHERE type IN ('run_audit','audit_business') AND result LIKE '{%'
+         WHERE type IN ('run_audit','audit_business') AND status = 'done' AND result LIKE '{%'
            AND (payload::json->>'audit_id')::bigint = ?`,
       )
       .get(auditId)) as { cost: string | null };

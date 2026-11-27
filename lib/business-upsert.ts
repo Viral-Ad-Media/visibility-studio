@@ -1,4 +1,5 @@
 import defaultDb, { type Db } from "./db";
+import { safeExternalUrl } from "./shared";
 
 // Shared by scripts/engine.ts (CLI context, pass `serviceDb` explicitly) and
 // trigger/auditBusiness.ts (background task, also `serviceDb`) so the field
@@ -80,6 +81,12 @@ export async function upsertBusinessInTransaction(
 
   const values: Record<string, unknown> = {};
   for (const f of BUSINESS_FIELDS) values[f] = meta[f] ?? null;
+  if (values.website != null) {
+    values.website = safeExternalUrl(String(values.website));
+  }
+  if (values.maps_url != null) {
+    values.maps_url = safeExternalUrl(String(values.maps_url));
+  }
 
   if (existing) {
     const sets = BUSINESS_FIELDS.map((f) => `${f}=COALESCE(@${f}, ${f})`).join(

@@ -22,37 +22,40 @@ export default async function Dashboard({
     .all(offset)) as Audit[];
   const hasMore = audits.length > PAGE_SIZE;
   audits.splice(PAGE_SIZE);
-  const counts = (await db
-    .prepare(
-      `SELECT audit_id,
-              COUNT(*) AS total,
-              SUM(CASE WHEN priority='High' THEN 1 ELSE 0 END) AS high,
-              SUM(CASE WHEN email IS NOT NULL AND email != 'not found' THEN 1 ELSE 0 END) AS emails,
-              SUM(CASE WHEN outreach_email IS NOT NULL THEN 1 ELSE 0 END) AS outreach
-       FROM vis_businesses WHERE audit_id = ANY(?) GROUP BY audit_id`,
-    )
-    .all([audits.map((a) => a.id)])) as {
-    audit_id: number;
-    total: number;
-    high: number;
-    emails: number;
-    outreach: number;
-  }[];
+  const auditIds = audits.map((a) => a.id);
+  const [counts, costs] =
+    auditIds.length === 0
+      ? [[], []]
+      : await Promise.all([
+          db
+            .prepare(
+              `SELECT audit_id,
+                      COUNT(*) AS total,
+                      SUM(CASE WHEN priority='High' THEN 1 ELSE 0 END) AS high,
+                      SUM(CASE WHEN email IS NOT NULL AND email != 'not found' THEN 1 ELSE 0 END) AS emails,
+                      SUM(CASE WHEN outreach_email IS NOT NULL THEN 1 ELSE 0 END) AS outreach
+               FROM vis_businesses WHERE audit_id = ANY(?) GROUP BY audit_id`,
+            )
+            .all([auditIds]) as Promise<
+            {
+              audit_id: number;
+              total: number;
+              high: number;
+              emails: number;
+              outreach: number;
+            }[]
+          >,
+          db
+            .prepare(
+              `SELECT (payload::json->>'audit_id')::bigint AS audit_id,
+                      SUM(COALESCE((result::json->>'estimated_cost_usd')::numeric, 0)) AS cost
+               FROM vis_jobs
+               WHERE type IN ('run_audit','audit_business') AND status = 'done' AND result LIKE '{%' AND (payload::json->>'audit_id')::bigint = ANY(?)
+               GROUP BY 1`,
+            )
+            .all([auditIds]) as Promise<{ audit_id: number; cost: number }[]>,
+        ]);
   const byAudit = new Map(counts.map((c) => [c.audit_id, c]));
-
-  // Estimated cost, summed from each audit's run_audit + audit_business jobs
-  // (lib/engine/worker.ts writes estimated_cost_usd into result on completion).
-  // Filtered to JSON-shaped results only — a job can fail with a plain-string
-  // message instead, which would blow up the ::json cast.
-  const costs = (await db
-    .prepare(
-      `SELECT (payload::json->>'audit_id')::bigint AS audit_id,
-              SUM(COALESCE((result::json->>'estimated_cost_usd')::numeric, 0)) AS cost
-       FROM vis_jobs
-       WHERE type IN ('run_audit','audit_business') AND result LIKE '{%' AND (payload::json->>'audit_id')::bigint = ANY(?)
-       GROUP BY 1`,
-    )
-    .all([audits.map((a) => a.id)])) as { audit_id: number; cost: number }[];
   const costByAudit = new Map(costs.map((c) => [c.audit_id, Number(c.cost)]));
 
   return (

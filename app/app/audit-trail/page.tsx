@@ -22,10 +22,10 @@ export default async function AuditTrailPage() {
     .all()) as LogRow[];
 
   return (
-    <div className="max-w-2xl">
+    <div className="w-full">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-slate-100 mb-2">Audit trail</h1>
-        <p className="text-sm text-slate-400">
+        <h1 className="text-2xl font-bold text-slate-100">Audit trail</h1>
+        <p className="text-sm text-slate-500 mt-1">
           Account activity — team changes, security events, integration connections, and the
           estimated Anthropic API cost of any work that incurred one.
         </p>

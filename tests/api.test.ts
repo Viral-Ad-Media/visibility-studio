@@ -1,7 +1,15 @@
 import { it, expect, vi, afterEach } from "vitest";
 import { apiFetch } from "../lib/client-request";
 import { idList, auditInput, parseBody, parseId } from "../lib/api";
-afterEach(() => vi.unstubAllGlobals());
+import { safeExternalUrl } from "../lib/shared";
+import { getSiteUrl } from "../lib/site-url";
+import { serviceDb } from "../lib/db";
+import { isPlatformAdmin } from "../lib/platform-admin";
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 it("rejects failed HTTP and network mutations", async () => {
   vi.stubGlobal(
     "fetch",
@@ -36,4 +44,48 @@ it("bounds IDs, batches and audit inputs without coercing malformed types", asyn
       auditInput,
     ),
   ).rejects.toThrow("Invalid JSON");
+});
+it("sanitizes untrusted external URLs and normalizes site origins", () => {
+  expect(safeExternalUrl("javascript:alert(1)")).toBeNull();
+  expect(safeExternalUrl("data:text/html,<script>alert(1)</script>")).toBeNull();
+  expect(safeExternalUrl("vbscript:msgbox(1)")).toBeNull();
+  expect(safeExternalUrl("not found")).toBeNull();
+  expect(safeExternalUrl("")).toBeNull();
+  expect(safeExternalUrl("acme-dental.com")).toBe("https://acme-dental.com/");
+  expect(safeExternalUrl("https://www.acme.com/about")).toBe(
+    "https://www.acme.com/about",
+  );
+
+  vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://visibility.example.com/subpath/");
+  expect(getSiteUrl()).toBe("https://visibility.example.com");
+  vi.stubEnv("NEXT_PUBLIC_SITE_URL", "not-a-valid-url");
+  expect(getSiteUrl("http://localhost:3300/")).toBe("http://localhost:3300");
+});
+it("grants bootstrap superadmin only to verified viraladmediacontent@gmail.com", async () => {
+  const getMock = vi.fn().mockResolvedValue(undefined);
+  const runMock = vi.fn().mockResolvedValue({ changes: 1 });
+  vi.spyOn(serviceDb, "prepare").mockReturnValue({
+    get: getMock,
+    run: runMock,
+  } as any);
+
+  // Unverified email is rejected even if email matches
+  expect(
+    await isPlatformAdmin({
+      id: "00000000-0000-0000-0000-000000000099",
+      email: "viraladmediacontent@gmail.com",
+      emailConfirmedAt: null,
+    }),
+  ).toBe(false);
+  expect(runMock).not.toHaveBeenCalled();
+
+  // Verified email auto-provisions into vis_platform_admins
+  expect(
+    await isPlatformAdmin({
+      id: "00000000-0000-0000-0000-000000000099",
+      email: "ViralAdMediaContent@gmail.com",
+      emailConfirmedAt: "2026-11-27T00:00:00.000Z",
+    }),
+  ).toBe(true);
+  expect(runMock).toHaveBeenCalledOnce();
 });
