@@ -186,7 +186,7 @@ export default function AuditActions({ audit }: Props) {
                 onChange={(e) => setCount(Number(e.target.value))}
               />
             </Field>
-            <Field label="Notes for the engine" optional>
+            <Field label="Research notes" optional>
               <textarea
                 className={input + " h-20 resize-y"}
                 value={notes}

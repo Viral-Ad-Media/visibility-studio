@@ -1,12 +1,4 @@
-import { z } from "zod";
-import {
-  apiRoute,
-  parseBody,
-  parseId,
-  auditInput,
-  positiveId,
-  idList,
-} from "@/lib/api";
+import { apiRoute, parseBody, parseId, auditInput } from "@/lib/api";
 import { NextResponse } from "next/server";
 import db, { Audit, serviceDb } from "@/lib/db";
 import {
@@ -15,9 +7,8 @@ import {
   wakeEngineAfterResponse,
 } from "@/lib/jobs";
 
-// Requeue an audit (e.g. after an error, or to top up businesses). The
-// insert below fires a Postgres trigger (pg_net) that POSTs to
-// /api/engine/run instantly — no application-side call needed.
+// Requeue an audit (e.g. after an error, or to top up businesses), then wake
+// the engine once the response has been sent.
 async function POSTHandler(
   _req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -58,7 +49,7 @@ async function POSTHandler(
   return NextResponse.json({ ok: true });
 }
 
-// Edit a queued (or errored) audit before the engine picks it up.
+// Edit an audit that is not queued or running (a finished or errored one).
 async function PATCHHandler(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -72,7 +63,7 @@ async function PATCHHandler(
     return NextResponse.json(
       {
         error:
-          "audit is queued or running — wait for the engine to finish first",
+          "This audit is queued or running — wait for it to finish first",
       },
       { status: 409 },
     );

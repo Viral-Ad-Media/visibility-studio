@@ -8,7 +8,7 @@ import { safeLogAuditEvent as logAuditEvent } from "../auditLog";
 import { finishJob } from "./finish-job";
 import { upsertBusinessInTransaction } from "../business-upsert";
 import { sendAccountPushNotification } from "../web-push";
-import { sendAccountPushNotification } from "../web-push";
+import { PermanentJobError } from "./errors";
 
 const MAX_ATTEMPTS = 2;
 const AUDIT_COMPLETED_USAGE_BUDGET_USD = 5;
@@ -451,11 +451,8 @@ async function failJob(job: JobRow, message: string, permanent = false) {
           )
           .run(message, auditId);
       }
-      // A single business permanently failing shouldn't fail the whole audit —
-      // just drop it and let the rest finish; still need to check finalization.
-      if (job.type === "audit_business" && auditId) {
-        // Finalize after committing failure status.
-      }
+      // A single business permanently failing doesn't fail the whole audit: the
+      // rest finish, and finalization is checked once this transaction commits.
       if (job.type === "build_redesign" && campaignBusinessId) {
         await tx
           .prepare(
@@ -471,7 +468,7 @@ async function failJob(job: JobRow, message: string, permanent = false) {
           .run(message, campaignBusinessId, job.account_id);
       }
     } else {
-      // Leave pending (not running) so the natural claim_job() path retries it.
+      // Leave pending (not running) so the next claim retries it.
       await tx
         .prepare(
           "UPDATE vis_jobs SET status='pending', result=?, updated_at=now()::text WHERE id = ? AND status='running' AND attempts = ?",
@@ -485,15 +482,11 @@ async function failJob(job: JobRow, message: string, permanent = false) {
 
 // Deliberately processes at most one job per invocation, not a loop. A
 // single audit_business job (2 sequential Claude calls with web_search/
-// web_fetch tool loops) can itself take up to ~3 minutes — a prior version
-// that opportunistically started a second job whenever "budget" looked
-// available got killed mid-flight by Vercel's hard function-duration limit
-// when that first job had already used a large, unpredictable share of it.
-// This isn't a loss of throughput: every fanned-out audit_business INSERT
-// fires its own instant pg_net webhook (the trigger fires on any insert,
-// regardless of which connection performed it), so concurrency comes from
-// separate invocations, not from looping within one. The pg_cron backstop
-// drains anything left pending/stale the same way.
+// web_fetch tool loops) can itself take up to ~3 minutes, so a second job
+// started in the same invocation risks being killed by the function-duration
+// limit. Concurrency comes from separate invocations instead: the route
+// wakes further runs while claimable work remains (lib/engine/dispatch.ts),
+// and the daily cron picks up anything left pending or stale.
 export async function runWorkerLoop(): Promise<{ processed: number }> {
   const unfinished = await db
     .prepare(
@@ -545,7 +538,7 @@ export async function runWorkerLoop(): Promise<{ processed: number }> {
     return { processed: 1 };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    await failJob(job, message);
+    await failJob(job, message, err instanceof PermanentJobError);
     return { processed: 0 };
   }
 }

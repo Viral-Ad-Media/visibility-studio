@@ -58,7 +58,7 @@ Sonnet 5 pricing was rechecked against the [official model reference](https://pl
 
 ## Clerk configuration on Vercel
 
-Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` from the same Clerk instance (both `live` or both `test`) for each Vercel environment that serves users, and set `NEXT_PUBLIC_SITE_URL` to that deployment's canonical origin. Next.js inlines public variables at build time, so redeploy after changing them. `vercel.json` builds with `npm run build:deploy`, which checks the Clerk keys and `DATABASE_URL` without printing them. The proxy returns a non-cacheable 503 and denies access if the Clerk configuration is missing. Sign-in, sign-up, password recovery and account security are Clerk's hosted components (`/login`, `/signup`, `/app/security`).
+Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` from the same Clerk instance (both `live` or both `test`) for each Vercel environment that serves users, and set `NEXT_PUBLIC_SITE_URL` to that deployment's canonical origin. When it is unset on Vercel, `lib/site-url.ts` falls back to the project's production domain (`VERCEL_PROJECT_PRODUCTION_URL`), so the Calendly redirect, referral links, sitemap and share metadata never point at localhost; set the variable explicitly once a custom domain is attached. Next.js inlines public variables at build time, so redeploy after changing them. `vercel.json` builds with `npm run build:deploy`, which checks the Clerk keys and `DATABASE_URL` without printing them. The proxy returns a non-cacheable 503 and denies access if the Clerk configuration is missing. Sign-in, sign-up, password recovery and account security are Clerk's hosted components (`/login`, `/signup`, `/app/security`).
 
 ## PostgreSQL configuration on Vercel
 

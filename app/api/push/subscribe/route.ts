@@ -2,11 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { ApiError, apiRoute, parseBody } from "@/lib/api";
 import { getRequestAccount, serviceDb } from "@/lib/db";
-import {
-  ensurePushTables,
-  fromBase64Url,
-  validatePushEndpoint,
-} from "@/lib/web-push";
+import { fromBase64Url, validatePushEndpoint } from "@/lib/web-push";
 
 export const dynamic = "force-dynamic";
 
@@ -46,7 +42,6 @@ export const POST = apiRoute(async (req: Request) => {
     throw new ApiError("Invalid auth secret", 400);
   }
 
-  await ensurePushTables();
   const userAgent = (req.headers.get("user-agent") ?? "").slice(0, 300) || null;
 
   await serviceDb
@@ -70,7 +65,6 @@ export const DELETE = apiRoute(async (req: Request) => {
   const { userId } = await getRequestAccount();
   const body = await parseBody(req, unsubscribeSchema);
 
-  await ensurePushTables();
   await serviceDb
     .prepare(
       `DELETE FROM public.vis_push_subscriptions

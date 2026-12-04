@@ -135,7 +135,7 @@ export default async function BillingPage({
                       <span className="text-3xl font-bold">Free</span>
                     </div>
                     <CardDescription className="pt-2">
-                      Full access to automated audits and campaigns, no payment
+                      Full access to audits and campaigns, no payment
                       required. Comes with {formatUsd(TRIAL_STARTER_CREDIT_USD)}{" "}
                       of starter credit. One trial per account.
                     </CardDescription>

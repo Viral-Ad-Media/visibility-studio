@@ -94,8 +94,8 @@ export default async function OnboardingPage({
           </div>
           <div className="text-sm text-slate-300">
             <span className="text-slate-100 font-medium">Reach out</span> —
-            sending outreach stays a manual step; everything up to that point is
-            done for you.
+            send each drafted email from your own inbox and track replies on
+            the campaign board.
           </div>
         </li>
       </ul>

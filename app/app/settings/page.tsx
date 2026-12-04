@@ -5,7 +5,6 @@ import {
   listEventTypes,
   type CalendlyEventType,
 } from "@/lib/engine/calendly";
-import { ensurePushTables } from "@/lib/web-push";
 import SettingsTabs from "@/components/settings/SettingsTabs";
 import ProfileSection from "@/components/settings/ProfileSection";
 import TeamSection from "@/components/settings/TeamSection";
@@ -45,16 +44,13 @@ export default async function SettingsPage({
       .all(accountId) as Promise<
       { user_id: string; role: string; email: string }[]
     >,
-    ensurePushTables()
-      .then(
-        () =>
-          serviceDb
-            .prepare(
-              "SELECT COUNT(*)::int AS n FROM public.vis_push_subscriptions WHERE account_id = ?",
-            )
-            .get(accountId) as Promise<{ n: number } | undefined>,
-      )
-      .catch(() => ({ n: 0 })),
+    (
+      serviceDb
+        .prepare(
+          "SELECT COUNT(*)::int AS n FROM public.vis_push_subscriptions WHERE account_id = ?",
+        )
+        .get(accountId) as Promise<{ n: number } | undefined>
+    ).catch(() => ({ n: 0 })),
   ]);
   const settings = Object.fromEntries(rows.map((r) => [r.key, r.value]));
 

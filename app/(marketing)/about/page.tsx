@@ -34,7 +34,7 @@ export default function AboutPage() {
         usually means the same slow loop: search a niche and location by
         hand, open each website, eyeball what's broken, dig for a contact
         email, and write an outreach note from scratch — for every single
-        prospect. Visibility Studio automates that loop end to end, from the
+        prospect. Visibility Studio handles that loop end to end, from the
         first search down to a booking link ready to attach to the email
         you send yourself.
       </p>

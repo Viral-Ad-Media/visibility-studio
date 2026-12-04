@@ -34,23 +34,39 @@ export const getAuthenticatedUser = cache(async (): Promise<AuthenticatedUser | 
   const { userId, sessionId } = await auth();
   if (!userId || !sessionId) return null;
   const client = await clerkClient();
-  const session = await client.sessions.getSession(sessionId);
+  // The live session status and the user record are independent lookups, so
+  // they are fetched together; nothing is trusted until both have been checked.
+  const [session, clerkUser] = await Promise.all([
+    client.sessions.getSession(sessionId),
+    client.users.getUser(userId),
+  ]);
   if (session.status !== "active" || session.userId !== userId) return null;
-  const clerkUser = await client.users.getUser(userId);
   if (clerkUser.banned || clerkUser.locked) return null;
   const primary = clerkUser.emailAddresses.find(e => e.id === clerkUser.primaryEmailAddressId);
   const email = primary?.emailAddress.toLowerCase() ?? null;
-  const verifiedAt = primary?.verification?.status === "verified" ? new Date().toISOString() : null;
-  await provisionNewClerkUser(serviceDb, {
-    subject: userId, issuer: config.issuer, externalId: clerkUser.externalId,
-    email, verifiedAt,
-  });
-  const mapped = await resolveMappedIdentity("clerk", config.issuer, userId);
-  if (!mapped) return null;
-  await serviceDb.prepare(
-    `UPDATE public.vis_users SET email = ?, email_confirmed_at = ? WHERE id = ? AND disabled_at IS NULL`,
-  ).run(email, verifiedAt, mapped.id);
-  return { ...mapped, email, emailConfirmedAt: verifiedAt, provider: "clerk", providerUserId: userId, sessionId };
+  const verified = primary?.verification?.status === "verified";
+
+  // A known identity resolves with one read. Provisioning takes a global
+  // advisory lock, so it only runs the first time an identity is seen.
+  let mapped = await resolveMappedIdentity("clerk", config.issuer, userId);
+  if (!mapped) {
+    await provisionNewClerkUser(serviceDb, {
+      subject: userId, issuer: config.issuer, externalId: clerkUser.externalId,
+      email, verifiedAt: verified ? new Date().toISOString() : null,
+    });
+    mapped = await resolveMappedIdentity("clerk", config.issuer, userId);
+    if (!mapped) return null;
+  }
+
+  // Keep the first confirmation time, and write only when Clerk's email or
+  // verification state differs from what is stored.
+  const emailConfirmedAt = verified ? (mapped.emailConfirmedAt ?? new Date().toISOString()) : null;
+  if (mapped.email !== email || mapped.emailConfirmedAt !== emailConfirmedAt) {
+    await serviceDb.prepare(
+      `UPDATE public.vis_users SET email = ?, email_confirmed_at = ? WHERE id = ? AND disabled_at IS NULL`,
+    ).run(email, emailConfirmedAt, mapped.id);
+  }
+  return { ...mapped, email, emailConfirmedAt, provider: "clerk", providerUserId: userId, sessionId };
 });
 
 export async function clerkSignOutCurrentUser(): Promise<void> {

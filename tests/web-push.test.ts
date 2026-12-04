@@ -49,7 +49,7 @@ describe("Web Push RFC 8291 / RFC 8292 & SSRF protection", () => {
       {
         publicKey,
         privateKey,
-        subject: "mailto:viraladmediacontent@gmail.com",
+        subject: "mailto:ops@example.com",
       },
       1_700_000_000,
     );
@@ -62,7 +62,7 @@ describe("Web Push RFC 8291 / RFC 8292 & SSRF protection", () => {
     const [jwtHeader, jwtPayload, jwtSig] = match![1].split(".");
     const claims = JSON.parse(fromBase64Url(jwtPayload).toString("utf8"));
     expect(claims.aud).toBe("https://fcm.googleapis.com");
-    expect(claims.sub).toBe("mailto:viraladmediacontent@gmail.com");
+    expect(claims.sub).toBe("mailto:ops@example.com");
     expect(claims.exp).toBe(1_700_000_000 + 12 * 3600);
 
     const pubBytes = fromBase64Url(publicKey);

@@ -59,7 +59,16 @@ it("sanitizes untrusted external URLs and normalizes site origins", () => {
   vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://visibility.example.com/subpath/");
   expect(getSiteUrl()).toBe("https://visibility.example.com");
   vi.stubEnv("NEXT_PUBLIC_SITE_URL", "not-a-valid-url");
+  vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "");
   expect(getSiteUrl("http://localhost:3300/")).toBe("http://localhost:3300");
+
+  // A Vercel deployment that never set NEXT_PUBLIC_SITE_URL must not publish
+  // localhost links: it falls back to the project's production domain.
+  vi.stubEnv("NEXT_PUBLIC_SITE_URL", "");
+  vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "visibility.example.app");
+  expect(getSiteUrl()).toBe("https://visibility.example.app");
+  vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://visibility.example.com");
+  expect(getSiteUrl()).toBe("https://visibility.example.com");
 });
 it("grants bootstrap superadmin only to verified viraladmediacontent@gmail.com", async () => {
   const getMock = vi.fn().mockResolvedValue(undefined);

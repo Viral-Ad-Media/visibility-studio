@@ -241,9 +241,9 @@ export default async function AuditsPage({
             No audits yet
           </h2>
           <p className="mx-auto max-w-md text-sm text-slate-400 mb-6">
-            Launch your first visibility audit with a niche and a city — the
-            engine discovers local businesses, scores their websites, finds
-            public emails, and drafts outreach automatically.
+            Launch your first visibility audit with a niche and a city. Each
+            audit finds local businesses, scores their websites, looks for
+            public emails, and drafts outreach.
           </p>
           <NewAuditModal
             defaultOpen={openNewModal}
