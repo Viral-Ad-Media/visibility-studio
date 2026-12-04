@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { apiRoute } from "@/lib/api";
 import { getRequestAccount, serviceDb } from "@/lib/db";
-import { ensurePushTables, getVapidKeys } from "@/lib/web-push";
+import { getVapidKeys } from "@/lib/web-push";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +10,6 @@ export const GET = apiRoute(async () => {
   if (!accountId) {
     return NextResponse.json({ publicKey: null, subscribedCount: 0 });
   }
-  await ensurePushTables();
   const [vapid, row] = await Promise.all([
     getVapidKeys(),
     serviceDb

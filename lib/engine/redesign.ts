@@ -2,6 +2,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { getAnthropic, ENGINE_MODEL, estimateCost } from "./anthropic";
 import { serviceDb as db } from "../db";
 import type { Business } from "../shared";
+import { finalizeRedesignHtml } from "./redesign-html";
 
 // Ported verbatim (rules only, mechanics stripped) from
 // .claude/skills/run-campaigns/SKILL.md's "Redesign mockups" section.
@@ -33,6 +34,11 @@ Hard rules:
 Respond with ONLY the raw HTML — no commentary, no markdown code fences, nothing before
 <!DOCTYPE and nothing after the closing </html> tag.`;
 
+// Room for a full page plus the model's thinking; the previous 8,192 ceiling
+// sat right at the size of a typical mockup.
+const REDESIGN_MAX_TOKENS = 20000;
+const REDESIGN_TIMEOUT_MS = 240_000;
+
 export async function generateRedesign(
   campaignBusinessId: number
 ): Promise<{ html: string; estimatedCostUsd: number }> {
@@ -59,24 +65,35 @@ export async function generateRedesign(
     "Create the redesign concept mockup now.",
   ].join("\n");
 
-  const response = await anthropic.messages.create({
-    model: ENGINE_MODEL,
-    max_tokens: 8192,
-    system: SYSTEM_PROMPT,
-    messages: [{ role: "user", content: userPrompt }],
-  });
+  // Streamed: a full page is a long generation, and a streamed request is not
+  // held to the client's whole-response timeout the way a buffered one is.
+  const response = await anthropic.messages
+    .stream(
+      {
+        model: ENGINE_MODEL,
+        max_tokens: REDESIGN_MAX_TOKENS,
+        system: SYSTEM_PROMPT,
+        messages: [{ role: "user", content: userPrompt }],
+      },
+      { timeout: REDESIGN_TIMEOUT_MS },
+    )
+    .finalMessage();
 
-  const rawText = response.content
-    .find((b): b is Anthropic.Messages.TextBlock => b.type === "text")
-    ?.text?.trim();
-  if (!rawText) throw new Error("Claude did not return any text content for the redesign");
-  const text = rawText
-    .replace(/^```(?:html)?\s*/i, "")
-    .replace(/\s*```$/, "")
-    .trim();
-  if (!/^<!doctype html/i.test(text) && !/^<html/i.test(text)) {
-    throw new Error("Redesign output doesn't look like a complete HTML document");
+  // A page cut off at the token ceiling loses its closing tags and the concept
+  // label, so it is never saved as a finished mockup.
+  if (response.stop_reason === "max_tokens") {
+    throw new Error("Redesign was cut off before the page was complete");
   }
 
-  return { html: text, estimatedCostUsd: estimateCost(response.usage) };
+  const rawText = response.content
+    .filter((b): b is Anthropic.Messages.TextBlock => b.type === "text")
+    .map((b) => b.text)
+    .join("")
+    .trim();
+  if (!rawText) throw new Error("Claude did not return any text content for the redesign");
+
+  return {
+    html: finalizeRedesignHtml(rawText, business.name),
+    estimatedCostUsd: estimateCost(response.usage),
+  };
 }

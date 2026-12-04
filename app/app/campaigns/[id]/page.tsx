@@ -85,8 +85,8 @@ export default async function CampaignPage({
 
       {inFlight && (
         <div className="mt-4 card p-3 text-sm text-slate-400">
-          The engine is generating redesign mockups and booking links
-          automatically — this page refreshes as they land.
+          Redesign mockups and booking links are being generated — each one
+          appears here as soon as it is ready.
         </div>
       )}
 

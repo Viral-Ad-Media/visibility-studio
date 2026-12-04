@@ -10,7 +10,7 @@ const STEPS = [
   {
     id: "tour-nav-overview",
     title: "Overview",
-    body: "Your live workspace pulse — see active engine jobs, pipeline conversion metrics, recent audits, and campaigns in one place.",
+    body: "Your live workspace pulse — see work in progress, pipeline conversion metrics, recent audits, and campaigns in one place.",
   },
   {
     id: "tour-nav-audits",

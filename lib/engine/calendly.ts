@@ -1,5 +1,6 @@
 import { serviceDb as db } from "../db";
 import { getSiteUrl } from "../site-url";
+import { CALENDLY_NOT_CONNECTED_MESSAGE, PermanentJobError } from "./errors";
 
 const CALENDLY_AUTH_BASE = "https://auth.calendly.com";
 const CALENDLY_API_BASE = "https://api.calendly.com";
@@ -208,9 +209,7 @@ export async function listEventTypes(
 ): Promise<CalendlyEventType[]> {
   const conn = await getValidToken(accountId);
   if (!conn)
-    throw new Error(
-      "Calendly is not connected for this account — connect it in Settings.",
-    );
+    throw new PermanentJobError(CALENDLY_NOT_CONNECTED_MESSAGE);
   const params = new URLSearchParams({ user: conn.userUri, active: "true" });
   const res = await fetch(`${CALENDLY_API_BASE}/event_types?${params}`, {
     signal: AbortSignal.timeout(15000),
@@ -230,9 +229,7 @@ export async function createSingleUseSchedulingLink(
 ): Promise<string> {
   const conn = await getValidToken(accountId);
   if (!conn)
-    throw new Error(
-      "Calendly is not connected for this account — connect it in Settings.",
-    );
+    throw new PermanentJobError(CALENDLY_NOT_CONNECTED_MESSAGE);
   const res = await fetch(`${CALENDLY_API_BASE}/scheduling_links`, {
     method: "POST",
     signal: AbortSignal.timeout(15000),

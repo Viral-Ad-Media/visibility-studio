@@ -47,7 +47,7 @@ const STEPS = [
     title: `${TRIAL_DAYS}-day free trial`,
     price: "Free",
     badge: "no card required",
-    body: `Full access to automated audits and campaigns, plus ${formatUsd(
+    body: `Full access to audits and campaigns, plus ${formatUsd(
       TRIAL_STARTER_CREDIT_USD
     )} of starter credit to actually run them. One trial per account.`,
     features: [
@@ -160,7 +160,7 @@ export default function PricingPage() {
             Each job deducts its own real cost: the AI research and the web
             searches it ran. That depends on how much there is to find about
             each business, so there is no fixed price per business. Based on
-            the engine&apos;s current limits, expect roughly:
+            current research limits, expect roughly:
           </CardDescription>
         </CardHeader>
         <CardContent>

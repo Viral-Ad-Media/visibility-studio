@@ -90,7 +90,7 @@ export default async function ReferralsPage({
           </h2>
           <p className="mx-auto max-w-sm text-sm text-slate-400">
             Share your link above — once someone signs up with it and starts
-            their trial, you&apos;ll both get $10 in credit automatically.
+            their trial, you&apos;ll both get $10 in credit.
           </p>
         </div>
       ) : (

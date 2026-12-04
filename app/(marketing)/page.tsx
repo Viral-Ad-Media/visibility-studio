@@ -13,7 +13,7 @@ import { buttonVariants } from "@/components/ui/button";
 const FEATURES = [
   {
     icon: SearchCheck,
-    title: "Automated visibility audits",
+    title: "Visibility audits",
     body: "Give it a niche and a location. It finds the businesses, audits each website's SEO, conversion, and trust signals, and scores every prospect 1–5 on opportunity.",
   },
   {

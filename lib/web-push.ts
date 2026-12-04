@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { serviceDb } from "./db";
+import { getSiteUrl } from "./site-url";
 
 export type PushSubscriptionKeys = {
   p256dh: string;
@@ -120,48 +121,18 @@ export function importVapidPrivateKey(
   });
 }
 
-let ensuredSchemaPromise: Promise<void> | null = null;
-
-export async function ensurePushTables(): Promise<void> {
-  if (!ensuredSchemaPromise) {
-    ensuredSchemaPromise = (async () => {
-      await serviceDb.exec(`
-        CREATE TABLE IF NOT EXISTS public.vis_push_vapid_keys (
-          id integer PRIMARY KEY CHECK (id = 1),
-          public_key text NOT NULL,
-          private_jwk text NOT NULL,
-          created_at timestamptz NOT NULL DEFAULT now()
-        );
-        CREATE TABLE IF NOT EXISTS public.vis_push_subscriptions (
-          id serial PRIMARY KEY,
-          account_id bigint NOT NULL REFERENCES public.vis_accounts(id) ON DELETE CASCADE,
-          user_id uuid NOT NULL REFERENCES public.vis_users(id) ON DELETE CASCADE,
-          endpoint text NOT NULL,
-          p256dh text NOT NULL,
-          auth text NOT NULL,
-          user_agent text,
-          created_at timestamptz NOT NULL DEFAULT now(),
-          updated_at timestamptz NOT NULL DEFAULT now(),
-          UNIQUE (user_id, endpoint)
-        );
-        CREATE INDEX IF NOT EXISTS vis_push_subscriptions_account_idx
-          ON public.vis_push_subscriptions (account_id);
-      `);
-    })().catch((err) => {
-      ensuredSchemaPromise = null;
-      throw err;
-    });
-  }
-  return ensuredSchemaPromise;
-}
+// The push tables (vis_push_vapid_keys, vis_push_subscriptions) are part of
+// the Neon schema in `neon/`, with their RLS and grants. Nothing here creates
+// them at request time.
 
 let cachedVapidKeys: VapidKeys | null = null;
 
 export async function getVapidKeys(): Promise<VapidKeys> {
   if (cachedVapidKeys) return cachedVapidKeys;
 
-  const subject =
-    process.env.VAPID_SUBJECT?.trim() || "mailto:viraladmediacontent@gmail.com";
+  // RFC 8292 wants a contact the push service can reach: a mailto: address
+  // from VAPID_SUBJECT, or else this deployment's own https origin.
+  const subject = process.env.VAPID_SUBJECT?.trim() || getSiteUrl();
   const envPublic =
     process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() ||
     process.env.VAPID_PUBLIC_KEY?.trim();
@@ -176,7 +147,6 @@ export async function getVapidKeys(): Promise<VapidKeys> {
     return cachedVapidKeys;
   }
 
-  await ensurePushTables();
   const existing = (await serviceDb
     .prepare(
       "SELECT public_key, private_jwk FROM public.vis_push_vapid_keys WHERE id = 1",
@@ -358,7 +328,6 @@ export async function sendAccountPushNotification(
   onlyUserId?: string,
 ): Promise<{ sent: number; removed: number }> {
   try {
-    await ensurePushTables();
     const rows = (onlyUserId
       ? await serviceDb
           .prepare(

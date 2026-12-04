@@ -69,7 +69,7 @@ export default function SettingsForm({
             value={calendlyEventTypeUri}
             onChange={(e) => setCalendlyEventTypeUri(e.target.value)}
           >
-            <option value="">Auto-pick (engine chooses the best match)</option>
+            <option value="">Best match (recommended)</option>
             {eventTypes.map((et) => (
               <option key={et.uri} value={et.uri}>
                 {et.name} ({et.duration}min)
@@ -79,9 +79,9 @@ export default function SettingsForm({
         )}
         <span className="block text-xs text-slate-500 mt-1.5 max-w-prose">
           Which Calendly event type booking links should use for campaign
-          outreach. Leave on auto-pick and the engine will judge which of your
-          event types fits a cold-outreach discovery call — set this if that
-          ever picks the wrong one.
+          outreach. Best match uses whichever of your event types fits a
+          cold-outreach discovery call — choose one here if it ever picks the
+          wrong one.
         </span>
       </label>
       <Button type="submit" disabled={busy}>

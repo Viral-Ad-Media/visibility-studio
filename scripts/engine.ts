@@ -1,5 +1,7 @@
 /**
- * Engine CLI — how Claude Code reads and writes the jobs queue.
+ * Engine CLI — an operator's tool for inspecting the jobs queue and driving a
+ * stuck job by hand. Normal processing is lib/engine/worker.ts; nothing in the
+ * product depends on this script.
  *
  *   npm run engine -- pending                   list pending/running jobs with context (JSON)
  *   npm run engine -- claim <jobId>             mark a job running, print its full context (JSON)

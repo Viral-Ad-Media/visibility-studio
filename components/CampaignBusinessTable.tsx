@@ -2,6 +2,7 @@
 import { apiFetch } from "@/lib/client-request";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ChevronDown,
@@ -16,6 +17,7 @@ import type { CampaignBusinessRow } from "@/lib/shared";
 import { CAMPAIGN_STAGES, safeExternalUrl } from "@/lib/shared";
 import StatusSelect from "@/components/StatusSelect";
 import StatusBadge from "@/components/StatusBadge";
+import { CALENDLY_NOT_CONNECTED_MESSAGE } from "@/lib/engine/errors";
 
 
 const JOB_STATUS_STYLES: Record<string, string> = {
@@ -278,7 +280,20 @@ function Row({ r }: { r: CampaignBusinessRow }) {
                 </div>
               )}
               {r.booking_status === "error" && r.booking_error && (
-                <div className="text-xs text-red-400">{r.booking_error}</div>
+                <div className="text-xs text-red-400">
+                  {r.booking_error}
+                  {r.booking_error === CALENDLY_NOT_CONNECTED_MESSAGE && (
+                    <>
+                      {" "}
+                      <Link
+                        href="/app/settings?tab=integrations"
+                        className="underline hover:text-red-300"
+                      >
+                        Open Settings
+                      </Link>
+                    </>
+                  )}
+                </div>
               )}
               {(r.booking_status === "error" ||
                 r.booking_status === "ready") && (

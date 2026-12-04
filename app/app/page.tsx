@@ -111,7 +111,7 @@ export default async function OverviewPage() {
                 COALESCE(SUM(CASE WHEN priority = 'High' THEN 1 ELSE 0 END), 0)::int AS high_priority,
                 COALESCE(SUM(CASE WHEN email IS NOT NULL AND email != 'not found' THEN 1 ELSE 0 END), 0)::int AS emails_found,
                 COALESCE(SUM(CASE WHEN outreach_email IS NOT NULL THEN 1 ELSE 0 END), 0)::int AS drafts_ready,
-                ROUND(AVG(opportunity_score))::int AS avg_opportunity
+                ROUND(AVG(opportunity_score)::numeric, 1)::float8 AS avg_opportunity
          FROM vis_businesses`,
       )
       .get() as Promise<BizCountsRow>,
@@ -185,7 +185,7 @@ export default async function OverviewPage() {
   const activeAudits = auditStats?.active_audits ?? 0;
   const activeJobs = jobStats?.active_jobs ?? 0;
   const inFlightAssets = campaignStats?.in_flight_assets ?? 0;
-  const isEngineActive = activeAudits > 0 || activeJobs > 0 || inFlightAssets > 0;
+  const hasActiveWork = activeAudits > 0 || activeJobs > 0 || inFlightAssets > 0;
 
   const totalBusinesses = bizStats?.total_businesses ?? 0;
   const highPriority = bizStats?.high_priority ?? 0;
@@ -242,7 +242,7 @@ export default async function OverviewPage() {
 
   return (
     <div className="w-full space-y-6">
-      {isEngineActive && <AutoRefresh />}
+      {hasActiveWork && <AutoRefresh />}
 
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -251,7 +251,7 @@ export default async function OverviewPage() {
             <h1 className="text-2xl font-bold text-slate-100">Overview</h1>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium tabular-nums ${
-                isEngineActive
+                hasActiveWork
                   ? "border-cyan-500/30 bg-cyan-500/10 text-cyan-400"
                   : "border-ink-700 bg-ink-900 text-slate-400"
               }`}
@@ -259,12 +259,14 @@ export default async function OverviewPage() {
               <span
                 aria-hidden
                 className={`h-1.5 w-1.5 rounded-full ${
-                  isEngineActive ? "bg-cyan-400" : "bg-emerald-400"
+                  hasActiveWork ? "bg-cyan-400" : "bg-emerald-400"
                 }`}
               />
-              {isEngineActive
-                ? `Engine active · ${activeJobs} job${activeJobs === 1 ? "" : "s"}`
-                : "Engine ready"}
+              {hasActiveWork
+                ? activeJobs > 0
+                  ? `${activeJobs} job${activeJobs === 1 ? "" : "s"} in progress`
+                  : "In progress"
+                : "Up to date"}
             </span>
           </div>
           <p className="text-sm text-slate-500 mt-1">
@@ -284,8 +286,8 @@ export default async function OverviewPage() {
         </div>
       </div>
 
-      {/* Live Engine Banner when jobs are running */}
-      {isEngineActive && (
+      {/* Progress banner while work is running */}
+      {hasActiveWork && (
         <div
           role="status"
           className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 px-4 py-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
@@ -316,10 +318,10 @@ export default async function OverviewPage() {
                   <strong className="font-semibold text-slate-100 tabular-nums">
                     {activeJobs}
                   </strong>{" "}
-                  background job{activeJobs === 1 ? "" : "s"} queued
+                  job{activeJobs === 1 ? "" : "s"} queued
                 </>
               )}
-              . This page refreshes automatically.
+              . Results show up here as they finish.
             </span>
           </div>
           <Link
@@ -376,7 +378,7 @@ export default async function OverviewPage() {
             </span>
             {bizStats?.avg_opportunity != null && (
               <span className="text-xs text-slate-500 tabular-nums">
-                avg score {bizStats.avg_opportunity}/100
+                avg opportunity {Number(bizStats.avg_opportunity).toFixed(1)}/5
               </span>
             )}
           </div>
@@ -462,9 +464,9 @@ export default async function OverviewPage() {
               {(jobStats?.total_spend_usd ?? 0) > 0 && (
                 <span
                   className="text-xs font-mono text-slate-400 tabular-nums shrink-0"
-                  title="Cumulative estimated engine spend"
+                  title="Estimated cost of all audits and campaigns so far"
                 >
-                  ~${jobStats.total_spend_usd.toFixed(2)} engine spend
+                  ~${jobStats.total_spend_usd.toFixed(2)} spent
                 </span>
               )}
             </div>
@@ -699,7 +701,7 @@ export default async function OverviewPage() {
             {recentActivity.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500">
                 Audit completions, campaign generations, and workspace updates
-                appear here automatically.
+                appear here.
               </div>
             ) : (
               <div className="divide-y divide-ink-800">

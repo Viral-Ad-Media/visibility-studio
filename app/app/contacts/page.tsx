@@ -53,7 +53,7 @@ export default async function ContactsPage({
             No contacts yet
           </h2>
           <p className="mx-auto max-w-sm text-sm text-slate-400">
-            Contacts appear here automatically once an audit finds a public
+            Contacts appear here once an audit finds a public
             email for a business — run an audit to get started.
           </p>
         </div>

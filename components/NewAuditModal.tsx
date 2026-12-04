@@ -260,7 +260,7 @@ export default function NewAuditModal({
                 />
               </div>
 
-              <Field label="Notes for the engine" optional>
+              <Field label="Research notes" optional>
                 <textarea
                   className={input + " h-24 resize-y"}
                   value={notes}

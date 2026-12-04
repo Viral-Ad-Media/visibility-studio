@@ -2,6 +2,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { getAnthropic, ENGINE_MODEL, estimateCost } from "./anthropic";
 import { serviceDb as db } from "../db";
 import { listEventTypes, createSingleUseSchedulingLink, type CalendlyEventType } from "./calendly";
+import { PermanentJobError } from "./errors";
 
 // Ported from .claude/skills/run-campaigns/SKILL.md's event-type selectivity
 // rule: don't just grab the first active event type — a real account can
@@ -18,9 +19,12 @@ async function pickEventType(
   const listing = eventTypes
     .map((et, i) => `${i}. "${et.name}" (${et.duration}min) — ${et.description_plain ?? "no description"}`)
     .join("\n");
+  // Thinking is off: the reply is a single number, and thinking tokens would
+  // otherwise be spent out of this small token allowance before any answer.
   const response = await anthropic.messages.create({
     model: ENGINE_MODEL,
     max_tokens: 64,
+    thinking: { type: "disabled" },
     system: `You are picking which Calendly event type to use for a cold-outreach discovery call
 with a local-business prospect. Prefer a short (15-30 min), simple, generic event type with no
 more than a name/email/phone-style custom question. Reject event types built for a different
@@ -34,9 +38,9 @@ list is suitable for a generic prospect discovery call.`,
     .find((b): b is Anthropic.Messages.TextBlock => b.type === "text")
     ?.text?.trim()
     .toLowerCase();
-  if (!text || text === "none") return { picked: null, estimatedCostUsd };
-  const idx = parseInt(text, 10);
-  return { picked: Number.isInteger(idx) && eventTypes[idx] ? eventTypes[idx] : null, estimatedCostUsd };
+  const match = text && !text.includes("none") ? text.match(/\d+/) : null;
+  const picked = match ? (eventTypes[Number(match[0])] ?? null) : null;
+  return { picked, estimatedCostUsd };
 }
 
 export async function createBookingLink(
@@ -58,8 +62,8 @@ export async function createBookingLink(
     const { picked, estimatedCostUsd: pickCost } = await pickEventType(eventTypes);
     estimatedCostUsd += pickCost;
     if (!picked) {
-      throw new Error(
-        "No suitable Calendly event type found — none of the connected account's event types look like a generic discovery call. Create one and set it in Settings, or set calendly_event_type_uri manually."
+      throw new PermanentJobError(
+        "No suitable Calendly event type found — none of the connected account's event types look like a generic discovery call. Create one in Calendly, then choose it in Settings."
       );
     }
     eventTypeUri = picked.uri;

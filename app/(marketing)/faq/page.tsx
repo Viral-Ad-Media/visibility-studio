@@ -19,7 +19,7 @@ const PACK_LABELS = CREDIT_PACKS.map((p) => p.label);
 const FAQS = [
   {
     q: "How does an audit actually work?",
-    a: "You queue a niche and a location — “roofing companies in Atlanta,” for example. The engine finds businesses in that category and area, audits each one's website for SEO visibility, conversion elements, and local trust signals, scores it 1–5 on opportunity, and drafts personalized outreach for the high- and medium-priority ones.",
+    a: "You queue a niche and a location — “roofing companies in Atlanta,” for example. Visibility Studio finds businesses in that category and area, audits each one's website for SEO visibility, conversion elements, and local trust signals, scores it 1–5 on opportunity, and drafts personalized outreach for the high- and medium-priority ones.",
   },
   {
     q: "Where do the contact emails come from?",

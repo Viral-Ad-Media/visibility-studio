@@ -1,12 +1,4 @@
-import { z } from "zod";
-import {
-  apiRoute,
-  parseBody,
-  parseId,
-  auditInput,
-  positiveId,
-  idList,
-} from "@/lib/api";
+import { apiRoute, parseBody, auditInput } from "@/lib/api";
 import { NextResponse } from "next/server";
 import db, { getCurrentAccountId } from "@/lib/db";
 import { getCreditBalance } from "@/lib/billing";
@@ -16,9 +8,8 @@ import {
   wakeEngineAfterResponse,
 } from "@/lib/jobs";
 
-// The insert below fires a Postgres trigger (pg_net) that POSTs to
-// /api/engine/run instantly — no application-side call needed. See CLAUDE.md
-// "The automated engine".
+// Queues the audit's run_audit job, then wakes the engine once the response
+// has been sent (lib/engine/dispatch.ts).
 async function POSTHandler(req: Request) {
   const body = await parseBody(req, auditInput);
   const category = String(body.category ?? "").trim();
@@ -52,7 +43,7 @@ async function POSTHandler(req: Request) {
     );
   }
 
-  // One transaction: if vis_enqueue_job() refuses (it re-checks the balance
+  // One transaction: if the guarded enqueue refuses (it re-checks the balance
   // inside Postgres), the audit row rolls back with it instead of being left
   // behind as a queued audit with no job.
   try {

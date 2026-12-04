@@ -98,9 +98,8 @@ export default function CreateCampaignBar({
               </Button>
             </div>
             <p className="text-sm text-slate-400">
-              {selectedIds.length} businesses selected. The engine will
-              automatically generate a homepage redesign mockup and a booking
-              link for each.
+              {selectedIds.length} businesses selected. Each one gets a
+              homepage redesign mockup and a booking link.
             </p>
             <Field label="Campaign name">
               <input

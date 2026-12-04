@@ -112,7 +112,7 @@ export default async function AuditPage({
 
       {audit.notes && (
         <div className="text-sm text-slate-400 mt-3 card p-3">
-          <span className="text-slate-500 text-xs">Notes for the engine: </span>
+          <span className="text-slate-500 text-xs">Research notes: </span>
           {audit.notes}
         </div>
       )}
@@ -132,15 +132,15 @@ export default async function AuditPage({
           className="mt-6 card p-10 text-center text-slate-400 text-sm"
         >
           {audit.status === "queued"
-            ? "Waiting for the engine to pick this up — starts automatically, usually within a minute."
-            : "The engine is researching businesses… results appear here as each audit lands."}
+            ? "Queued — research usually starts within a minute."
+            : "Researching businesses… results appear here as each one is audited."}
         </div>
       )}
 
       {audit.summary_md && (
         <div className="mt-6 card p-6">
           <h2 className="text-base font-semibold text-slate-100 mb-2">
-            Engine summary
+            Summary
           </h2>
           <div
             className="markdown text-sm"
