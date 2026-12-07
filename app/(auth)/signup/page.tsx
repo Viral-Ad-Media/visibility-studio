@@ -13,6 +13,7 @@ import {
   authUrl,
 } from "@/lib/auth-forms";
 import { recallPendingEmail } from "@/lib/auth-pending-email";
+import { botCheckEnabled } from "@/lib/bot-check";
 import { signUp } from "../actions";
 
 export const metadata: Metadata = { title: "Create your account" };
@@ -35,6 +36,8 @@ export default async function SignupPage({
 
   const error = authErrorMessage(searchParams.error);
   const email = searchParams.error ? await recallPendingEmail("sign-up") : null;
+  // With the bot check on, the form has to be sent by the page's own scripts.
+  const checked = botCheckEnabled();
   return (
     <form action={signUp} className="card p-6 space-y-4">
       <div>
@@ -68,7 +71,17 @@ export default async function SignupPage({
           autoFocus={!!email}
         />
       </Field>
-      <SubmitButton size="lg" className="w-full" pendingLabel="Creating your account…">
+      {checked && (
+        <noscript>
+          <FormMessage>Turn on JavaScript in your browser to create an account.</FormMessage>
+        </noscript>
+      )}
+      <SubmitButton
+        size="lg"
+        className="w-full"
+        pendingLabel="Creating your account…"
+        waitForPage={checked}
+      >
         Create account
       </SubmitButton>
       <p className="text-xs text-slate-500">

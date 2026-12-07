@@ -92,6 +92,8 @@ Each audit stops new research once its **completed-job estimated usage** reaches
 | Job failed | A job ends in `error` for any other reason, one alert per job type. Retries do not alert, and neither do failures the account can fix itself (no Calendly connection) or the per-audit budget stop. |
 | Queue stopped moving | Work is waiting and no job has started, finished or failed for ten minutes. Checked by the daily cron, when `/admin` is opened, and every few minutes while someone uses the cockpit. Closes itself once work moves. |
 | Trial refused | A trial was refused by one of the limits below. |
+| Sign-up turned away | The bot check refused a sign-up. Pushed once a day at most. |
+| Bot check not running | The bot check could not get a verdict, so sign-ups are going through unchecked. The alert carries the reason. |
 
 The account that owns an audit is also notified when the audit could not finish, the same way it is notified when one is ready.
 
@@ -108,7 +110,15 @@ A refused trial changes nothing, so the account can try again later or unlock ac
 
 Sign-in, sign-up, emailed codes and trial starts are also rate limited per network, emailed codes per mailbox as well, and common throwaway mail domains cannot register. Only keyed hashes of networks and mailboxes are stored, never the addresses. The network hash is keyed with `NEON_AUTH_COOKIE_SECRET`; where that is unset, or the caller's address is private or unknown (local development), the per-network limits do not apply. If a counter cannot be read the request is allowed, so a database problem never locks people out of signing in.
 
-These limits bound how much free credit the platform gives away; they do not verify who a person is, and there is no bot challenge. The daily budget is the backstop for everything the other limits do not catch.
+Sign-up also has an invisible bot check (Vercel BotID). The sign-up page attaches proof that the request comes from a real browser, and the sign-up action asks Vercel for a verdict before an account is created or a code is emailed. A refused sign-up is sent back to the form with a message asking the person to reload and try again. Things to know when operating it:
+
+- It is built in only when the app is built on Vercel. In local development, the Docker image and CI it is off, and sign-up works as before.
+- It needs the Vercel project's OIDC option (Secure Backend Access with OIDC Federation), which is on by default. If a verdict cannot be fetched, sign-ups go through and the "Bot check not running" alert says why.
+- The form has to be sent by the page's own scripts, so the sign-up button is disabled until the page has finished loading, and signing up needs JavaScript.
+- To turn it off, set `SIGNUP_BOT_CHECK=off` in Vercel and redeploy.
+- The basic level is free. Deep Analysis is a paid setting in the Vercel dashboard (Firewall → Rules), billed per check; the app works with either.
+
+These limits bound how much free credit the platform gives away; they do not verify who a person is. The daily budget is the backstop for everything the other limits do not catch.
 
 ## Users from before Better Auth
 
