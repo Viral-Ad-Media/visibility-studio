@@ -17,12 +17,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # The build needs no credentials: sign-in settings are only read when a
+      # request arrives, so CI holds no secrets.
       - run: npm run build
         env:
-          # Placeholders, not credentials. The build checks that the Clerk keys
-          # are well formed but never contacts Clerk, so CI needs no secrets.
-          # The host they decode to is under .invalid and cannot resolve.
-          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2xlcmsuY2ktcGxhY2Vob2xkZXIuaW52YWxpZCQ=
-          CLERK_SECRET_KEY: sk_test_ci-placeholder-not-a-real-key
           NEXT_TELEMETRY_DISABLED: "1"
       - run: npm audit --audit-level=moderate

@@ -46,10 +46,12 @@ self.addEventListener("activate", (event) => {
 function isBypassedPath(pathname) {
   return (
     pathname.startsWith("/api/") ||
-    pathname.startsWith("/__clerk") ||
     pathname.startsWith("/login") ||
     pathname.startsWith("/signup") ||
-    pathname.startsWith("/auth")
+    pathname.startsWith("/verify-email") ||
+    pathname.startsWith("/forgot-password") ||
+    pathname.startsWith("/reset-password") ||
+    pathname.startsWith("/onboarding")
   );
 }
 
@@ -85,7 +87,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Never intercept API or Clerk auth endpoints
+  // Never intercept API calls or the sign-in screens
   if (isBypassedPath(url.pathname)) return;
 
   // HTML document navigations: Network-First -> Cached Route -> /offline Cockpit

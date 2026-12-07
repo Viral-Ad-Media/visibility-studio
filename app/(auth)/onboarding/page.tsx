@@ -2,9 +2,13 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { SearchCheck, Megaphone, Sparkles } from "lucide-react";
 import { createAccount } from "../actions";
-import { getAuthenticatedUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
+import { serviceDb } from "@/lib/db";
 import { Field, FormMessage, inputClass as input } from "@/components/ui/field";
 import { buttonVariants } from "@/components/ui/button";
+
+// Reads the visitor's session, so it is never prerendered.
+export const dynamic = "force-dynamic";
 
 // A lightweight 2-step flow via ?step= rather than client-side state — this
 // app is server-rendered-first (no other auth page needs a client
@@ -14,8 +18,13 @@ export default async function OnboardingPage({
 }: {
   searchParams: Promise<{ error?: string; step?: string; ref?: string }>;
 }) {
-  const user = await getAuthenticatedUser();
-  if (!user) redirect("/login");
+  const user = await requireUser();
+  // Someone who already owns a workspace has nothing to set up here. (An
+  // invited member who owns none can still create their own.)
+  const owned = await serviceDb
+    .prepare("SELECT 1 AS owned FROM vis_account_users WHERE user_id = ? AND role = 'owner' LIMIT 1")
+    .get(user.id);
+  if (owned) redirect("/app");
   const searchParams = await searchParamsPromise;
   if (searchParams.step === "2") {
     return (

@@ -1,6 +1,6 @@
 # Neon schema
 
-Neon is the production database. These scripts create and verify the schema on an empty Neon branch. They are not a data migration or a replacement for Clerk session verification.
+Neon is the production database. These scripts create and verify the schema on an empty Neon branch. They are not a data migration or a replacement for session verification.
 
 1. Apply `001_visibility_schema.sql` using a direct PostgreSQL connection and stop on any SQL error. It refuses an existing public vis_* installation.
 2. Run `002_rehearsal_checks.sql` with stop-on-error enabled. It creates two synthetic users/accounts, tests RLS and trial behavior as the authenticated role, and rolls back the rows. PostgreSQL sequences may still advance.
@@ -11,6 +11,10 @@ Verified on an isolated Neon branch: schema creation, authenticated role switchi
 
 ## Authentication
 
-Clerk is the only authentication provider. Requests check live session status and the mapped application user's disabled flag. Legacy custom `vis_clerk_session` cookies do not authenticate. Configure `NEXT_PUBLIC_SITE_URL` to the deployment's canonical origin for authorized-party verification.
+Better Auth is the only authentication provider, run by Neon as a managed service (Neon Auth). Its users, sessions and passwords live in the `neon_auth` schema of this database; these scripts never create or change that schema, and the app never calls `betterAuth()` or runs Better Auth migrations. Each request checks the session with the auth service (or a signed copy of it at most 60 seconds old) and the mapped application user's disabled flag.
 
-New verified Clerk users are provisioned transactionally. Imported users with `externalId` or an email matching the existing directory require explicit migration mapping; they are never linked automatically. Test login, signup, recovery, logout, revocation and membership isolation on a preview with its own Clerk instance before changing production keys. Unit tests do not replace this live acceptance check.
+A new address is provisioned transactionally the first time it signs in with a verified email. A user from before Better Auth is linked to their existing application user the same way, once, by that verified address; a user who already has a Better Auth identity is never linked to another by email and needs an operator.
+
+`005_better_auth_identity.sql` is for a database created before the move to Better Auth. It makes the identity map accept only Better Auth identities for new rows and leaves earlier rows in place. Apply it before deploying the Better Auth version of the app. Deleting the earlier rows is optional, permanent, and described at the end of that file.
+
+Unit tests do not replace a live check: after changing auth settings, sign up, confirm the code, sign out, sign in, reset the password and check membership isolation on the deployment itself.

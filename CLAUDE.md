@@ -1,9 +1,9 @@
 # Visibility Studio
 
-Audit hardening update: see `README.md` for the current database rollout and operating contract. The older deployment notes below describe the historical baseline. Current code uses Next.js 16, `proxy.ts`, active account claims, `vis_enqueue_job_guarded`, `vis_claim_job_v2`, and `vis_start_trial_for_account`. CLI `complete`/`fail` require the claimed `--attempt`; completion metadata must include measured `estimated_cost_usd`. The database is Neon (schema in `neon/`) and auth is Clerk; the Supabase project was retired in October 2026, so ignore any Supabase-era instruction you find in old notes.
+Audit hardening update: see `README.md` for the current database rollout and operating contract. The older deployment notes below describe the historical baseline. Current code uses Next.js 16, `proxy.ts`, active account claims, `vis_enqueue_job_guarded`, `vis_claim_job_v2`, and `vis_start_trial_for_account`. CLI `complete`/`fail` require the claimed `--attempt`; completion metadata must include measured `estimated_cost_usd`. The database is Neon (schema in `neon/`) and auth is Better Auth, run by Neon as a managed service (Neon Auth) — see "Authentication" below. The Supabase project was retired in October 2026, so ignore any Supabase-era instruction you find in old notes.
 
 Multi-tenant business-visibility audit SaaS. The Next.js app (deployed on Vercel) is the visual
-cockpit; **Neon (Postgres) is the database** and **Clerk** handles sign-in, with every tenant-owned table scoped by
+cockpit; **Neon (Postgres) is the database** and **Better Auth** (managed by Neon) handles sign-in, with every tenant-owned table scoped by
 Row Level Security via `account_id`. Both audits (`run_audit`/`audit_business` jobs) and campaigns
 (`build_redesign`/`create_booking_link` jobs — turning a selection of audited businesses into a
 coded homepage redesign mockup + a real Calendly booking link per business) are handled by **an
@@ -51,6 +51,48 @@ DEFINER`, `FOR UPDATE SKIP LOCKED`), bounded to ~50s per invocation (`maxDuratio
 
 **Vercel hosts the cockpit and the entire automated engine** — audits and campaigns alike drain
 with no human involvement.
+
+## Authentication
+
+Sign-in is **Better Auth, run by Neon as a managed service (Neon Auth)**. Users, sessions and
+passwords live in the `neon_auth` schema of the same database. Never call `betterAuth()`, add a
+Better Auth database adapter, run Better Auth migrations, or pin/override the `better-auth`
+package: Neon hosts the auth server and `@neon/auth` chooses the version.
+
+- **Everything goes through the server.** `lib/auth-server.ts` builds the SDK's server client from
+  `@neon/auth/server` (the toolkit, not `@neon/auth/next/server`): its cookie writer tolerates the
+  read-only cookie store of a rendering page, which the stock Next adapter does not. Sign-in,
+  sign-up, the emailed code, password reset, password change and sign-out are Server Actions in
+  `app/(auth)/actions.ts`. There is deliberately **no `/api/auth` route and no client SDK**.
+- **Settings**: `NEON_AUTH_BASE_URL` (falls back to the Vercel integration's
+  `vs_NEON_AUTH_BASE_URL`) and `NEON_AUTH_COOKIE_SECRET` (the app's own, ≥ 32 characters,
+  Production only). `lib/auth-config.ts` validates them; `proxy.ts` answers protected routes with
+  503 when they are missing, which is how Preview runs with sign-in off. Never give the cookie
+  secret a placeholder: whoever knows it can forge a session.
+- **`proxy.ts`** gates `/app`, `/api`, `/admin`, `/billing`, `/onboarding` with the toolkit's
+  `processAuthMiddleware` (401 JSON for `/api/*`, redirect to `/login?next=` for pages).
+  `/api/engine/run` and `/api/billing/webhook` stay exempt.
+- **`lib/auth.ts`** is the only place that turns a session into an application user.
+  `getSessionState()` returns `signed_out`, `unverified`, `blocked` or `signed_in`;
+  `getAuthenticatedUser()` and `requireUser()` are built on it. An unverified address never gets a
+  `vis_users` row. A session that started before the user record last changed is refused, so a
+  session opened by someone who registered an address they don't own dies when the owner verifies
+  it or resets the password; the verify and reset actions also end every other session.
+- **Identity map**: `(provider 'better-auth', issuer = auth base URL, subject = auth user id)` →
+  `vis_users.id`. `lib/auth-provisioning.ts` creates a user for a new verified address, and links a
+  user from before Better Auth by verified email exactly once. A user who already has a Better
+  Auth identity is never linked to another one by email.
+- **Addresses never go in URLs.** The screens pass outcomes as short codes (`lib/auth-forms.ts`)
+  and remember the address a step is about in an httpOnly cookie (`lib/auth-pending-email.ts`).
+  The cookie also records which step. The code screen confirms an address for whatever account
+  holds it, so it opens only for the `verify` step (set after a sign-up or a correct password in
+  this browser) or the browser's own unverified session, never for an address that was only typed
+  into the sign-in or reset form. Someone locked out of an account they did not create goes through
+  password reset, which replaces the password and ends every other session.
+- **The SDK renames errors** to lower-case codes (`invalid_credentials`, `email_not_confirmed`,
+  `validation_failed`…) and email-code failures only differ by message; `authErrorCode()` in
+  `lib/auth-forms.ts` is the one place that knows this.
+- Not available on managed Better Auth: MFA, passkeys, changing the sign-in email.
 
 ## Routes
 
@@ -101,7 +143,7 @@ scope was explicitly confirmed with the user before building rather than assumed
 Postgres on Neon. Every table is `vis_`-prefixed (a holdover from when the database was shared
 with other apps): `vis_audits`, `vis_businesses`, `vis_campaigns`, `vis_campaign_businesses`,
 `vis_jobs`, `vis_settings`, plus `vis_users` (the app's own user directory, keyed by the original
-UUIDs) and `vis_private.identity_map` (Clerk subject → `vis_users.id`). The schema is
+UUIDs) and `vis_private.identity_map` (Better Auth user id → `vis_users.id`). The schema is
 `neon/001_visibility_schema.sql`; there is no bootstrap-on-boot step.
 
 `lib/db.ts` is a thin `pg`-based compatibility shim, not a real ORM — it exists so the app's
@@ -200,7 +242,7 @@ over the connected account's active event types.
 - The **only** place that grants `vis_accounts.access_granted` or writes `vis_credits_ledger` is
   the Stripe webhook (`app/api/billing/webhook/route.ts`), which verifies the Stripe signature and
   uses `serviceDb`. Never grant access or add credits from anywhere else, including the engine
-  worker or a manual script — the worker only ever _deducts_ (see below). `middleware.ts` exempts
+  worker or a manual script — the worker only ever _deducts_ (see below). `proxy.ts` exempts
   `/api/billing/webhook` from the auth gate the same way it already exempts `/api/engine/run` —
   both are called server-to-server with no browser session, verified by their own signature/secret
   instead.
@@ -273,10 +315,9 @@ second reward mechanism.
   and doesn't depend on Stripe (unlike the access-fee/credit-pack flows above), so referrals work
   even before real Stripe keys are configured.
 - **The `?ref=` query param is threaded through, not stored in a cookie/session**: `/signup` reads
-  it into a hidden form field; the `signup()` action carries it into both the immediate-session
-  redirect and `emailRedirectTo` (so it survives an email-confirmation round trip); `/onboarding`
+  it into a hidden form field; the `signUp()` action carries it in the `next` path it hands to
+  `/verify-email` (`/onboarding?ref=CODE`), so it survives the emailed-code step; `/onboarding`
   carries it from step 1's link into step 2's hidden field; `createAccount()` passes it to the RPC.
-  Simple because this app's onboarding is fully server-rendered with no client state to lose it in.
 - **UI**: `/app/referrals` (`app/app/referrals/page.tsx` + `components/ReferralLinkCard.tsx`) shows
   the account's own link/code (copy buttons), total earned, and a table of everyone referred with
   pending/rewarded status — all read directly via the impersonated `db` connection, no new API
@@ -303,7 +344,7 @@ layout).
   set this flag on any other account — it's operator-only, set by hand with SQL/a
   migration, same trust tier as everything else that bypasses RLS in this app.
 - **The page does its own session + admin check**, the same self-gating pattern `/billing` already
-  established — `middleware.ts`'s matcher only covers `/app/:path*` and `/api/:path*`, so a
+  established — the proxy only checks that a session exists, so a
   top-level route like this is never protected by middleware and must check
   `getAuthenticatedUser()` itself (redirect `/login`), then read the current
   account's `is_platform_admin` via the impersonated `db` connection and redirect to `/app` if
@@ -346,7 +387,7 @@ layout).
 
 ## Dev
 
-Requires `DATABASE_URL` (the Neon pooled connection string) and the Clerk keys in the
+Requires `DATABASE_URL` (the Neon pooled connection string) plus `NEON_AUTH_BASE_URL` and `NEON_AUTH_COOKIE_SECRET` in the
 environment (or `.env.local`). Without it, `npm run dev` and `npm run engine`
 both fail at the first query, not at startup (the `pg.Pool` constructor doesn't validate eagerly).
 

@@ -9,7 +9,7 @@ import {
   Rocket,
   Wallet,
 } from "lucide-react";
-import { getAuthenticatedUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import db, { getRequestAccount } from "@/lib/db";
 import { getCreditBalance } from "@/lib/billing";
 import { hasAppAccess, type Account } from "@/lib/shared";
@@ -43,8 +43,7 @@ export default async function BillingPage({
   searchParams: Promise<{ success?: string; canceled?: string }>;
 }) {
   const searchParams = await searchParamsPromise;
-  const user = await getAuthenticatedUser();
-  if (!user) redirect("/login");
+  const user = await requireUser();
 
   const { accountId } = await getRequestAccount();
   if (!accountId) redirect("/onboarding");
