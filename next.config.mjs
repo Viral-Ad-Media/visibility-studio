@@ -5,6 +5,13 @@ const nextConfig = {
   // else, so Vercel and `npm run build` behave exactly as before.
   output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   poweredByHeader: false,
+  experimental: {
+    // `next dev` only. On a drive where macOS keeps a "._" file beside every
+    // file (exFAT, FAT), Turbopack cannot reopen its saved dev cache and the
+    // second start fails with "Failed to open database". Without the cache
+    // each start compiles from scratch. Production builds are not affected.
+    turbopackFileSystemCacheForDev: false,
+  },
   async headers() {
     return [
       {
