@@ -1,5 +1,6 @@
 "use server";
 
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { readSessionIdentity, signOutCurrentUser } from "@/lib/auth";
 import {
@@ -18,6 +19,8 @@ import {
 } from "@/lib/auth-pending-email";
 import { getAuth, getEmailCodes } from "@/lib/auth-server";
 import db from "@/lib/db";
+import { LIMITS, withinLimit } from "@/lib/rate-limit";
+import { isDisposableEmail, mailboxKey, networkKey } from "@/lib/signup-guard";
 
 // Every call to the auth service happens here, on the server. Outcomes go
 // back to the page as a short code in the query string (see lib/auth-forms).
@@ -28,10 +31,27 @@ function passwordProblem(password: string): AuthErrorCode | null {
   return null;
 }
 
-async function sendCode(email: string, type: "email-verification" | "forget-password") {
+/** The caller's network as a keyed hash, for the request limits. */
+async function callerNetwork(): Promise<string | null> {
+  return networkKey(await headers());
+}
+
+/**
+ * An emailed code costs a message and lands in someone's inbox, so both ends
+ * are limited: how many one network may ask for, and how many one mailbox may
+ * be sent, whoever asks. Returns the problem to show, or null once sent.
+ */
+async function sendCode(
+  email: string,
+  type: "email-verification" | "forget-password",
+): Promise<AuthErrorCode | null> {
+  if (
+    !(await withinLimit(LIMITS.code, await callerNetwork())) ||
+    !(await withinLimit(LIMITS.codeTo, mailboxKey(email)))
+  ) return "limit";
   const { error } = await getEmailCodes().sendVerificationOtp({ email, type });
   if (error) console.error(`auth: could not send a ${type} code (${error.code ?? error.status})`);
-  return !error;
+  return error ? "send" : null;
 }
 
 /**
@@ -64,6 +84,8 @@ export async function signIn(formData: FormData) {
   const password = String(formData.get("password") ?? "");
   const next = safeNextPath(formData.get("next"));
   if (!email || !password) redirect(authUrl("/login", { error: "missing", next }));
+  if (!(await withinLimit(LIMITS.signIn, await callerNetwork())))
+    redirect(authUrl("/login", { error: "limit", next }));
 
   const { data, error } = await getAuth().signIn.email({ email, password });
   if (error && error.code !== "email_not_confirmed") {
@@ -76,8 +98,8 @@ export async function signIn(formData: FormData) {
   if (error || !data?.user?.emailVerified) {
     // The password was right, so this browser may confirm the address.
     await rememberPendingEmail(email, "verify");
-    const sent = await sendCode(email, "email-verification");
-    redirect(authUrl("/verify-email", { next, error: sent ? null : "send" }));
+    const problem = await sendCode(email, "email-verification");
+    redirect(authUrl("/verify-email", { next, error: problem }));
   }
   await forgetPendingEmail();
   redirect(next);
@@ -92,6 +114,10 @@ export async function signUp(formData: FormData) {
   await rememberPendingEmail(email, "sign-up");
   const problem = password ? passwordProblem(password) : "missing";
   if (problem) redirect(authUrl("/signup", { error: problem, ref }));
+  // A throwaway inbox is the cheapest way to take the free trial twice.
+  if (isDisposableEmail(email)) redirect(authUrl("/signup", { error: "email_disposable", ref }));
+  if (!(await withinLimit(LIMITS.signUp, await callerNetwork())))
+    redirect(authUrl("/signup", { error: "limit", ref }));
 
   const { error } = await getAuth().signUp.email({
     email, password, name: email.split("@")[0],
@@ -101,9 +127,9 @@ export async function signUp(formData: FormData) {
   // The workspace is only created once the address is proven. The referral
   // code rides along to onboarding.
   await rememberPendingEmail(email, "verify");
-  const sent = await sendCode(email, "email-verification");
+  const codeProblem = await sendCode(email, "email-verification");
   redirect(authUrl("/verify-email", {
-    next: authUrl("/onboarding", { ref }), error: sent ? null : "send",
+    next: authUrl("/onboarding", { ref }), error: codeProblem,
   }));
 }
 
@@ -140,8 +166,8 @@ export async function resendVerificationCode(formData: FormData) {
   const next = safeNextPath(formData.get("next"), "/onboarding");
   const email = await pendingEmail();
   if (!email) redirect(authUrl("/login", { next }));
-  const sent = await sendCode(email, "email-verification");
-  redirect(authUrl("/verify-email", { next, ...(sent ? { notice: "sent" } : { error: "send" }) }));
+  const problem = await sendCode(email, "email-verification");
+  redirect(authUrl("/verify-email", { next, ...(problem ? { error: problem } : { notice: "sent" }) }));
 }
 
 export async function requestPasswordReset(formData: FormData) {
@@ -150,8 +176,8 @@ export async function requestPasswordReset(formData: FormData) {
   if (!email) redirect(authUrl("/forgot-password", { error: rawEmail.trim() ? "email" : "missing" }));
   await rememberPendingEmail(email, "reset");
   // The answer is the same whether or not the address has an account.
-  const sent = await sendCode(email, "forget-password");
-  redirect(authUrl("/reset-password", { error: sent ? null : "send" }));
+  const problem = await sendCode(email, "forget-password");
+  redirect(authUrl("/reset-password", { error: problem }));
 }
 
 export async function resetPassword(formData: FormData) {

@@ -8,6 +8,7 @@ import { safeLogAuditEvent as logAuditEvent } from "../auditLog";
 import { finishJob } from "./finish-job";
 import { upsertBusinessInTransaction } from "../business-upsert";
 import { sendAccountPushNotification } from "../web-push";
+import { alertJobFailed } from "../alerts";
 import { PermanentJobError } from "./errors";
 
 const MAX_ATTEMPTS = 2;
@@ -417,7 +418,15 @@ async function campaignBusinessName(
   return row?.name ?? `campaign business ${campaignBusinessId}`;
 }
 
-async function failJob(job: JobRow, message: string, permanent = false) {
+// `expected` marks a failure the account itself can fix or that a spending
+// guard caused on purpose (no Calendly connection, an audit at its budget).
+// Those are shown to the account as usual but do not alert the operator.
+async function failJob(
+  job: JobRow,
+  message: string,
+  permanent = false,
+  expected = false,
+) {
   const payload = (() => {
     try {
       return JSON.parse(job.payload || "{}");
@@ -428,7 +437,7 @@ async function failJob(job: JobRow, message: string, permanent = false) {
   const auditId = Number(payload.audit_id) || null;
   const campaignBusinessId = Number(payload.campaign_business_id) || null;
 
-  await db.transaction(async (tx) => {
+  const ended = await db.transaction(async (tx) => {
     const current = await tx
       .prepare("SELECT status, attempts FROM vis_jobs WHERE id = ? FOR UPDATE")
       .get(job.id);
@@ -437,7 +446,7 @@ async function failJob(job: JobRow, message: string, permanent = false) {
       current.status !== "running" ||
       current.attempts !== job.attempts
     )
-      return;
+      return false;
     if (permanent || job.attempts >= MAX_ATTEMPTS) {
       await tx
         .prepare(
@@ -467,17 +476,43 @@ async function failJob(job: JobRow, message: string, permanent = false) {
           )
           .run(message, campaignBusinessId, job.account_id);
       }
-    } else {
-      // Leave pending (not running) so the next claim retries it.
-      await tx
-        .prepare(
-          "UPDATE vis_jobs SET status='pending', result=?, updated_at=now()::text WHERE id = ? AND status='running' AND attempts = ?",
-        )
-        .run(message, job.id, job.attempts);
+      return true;
     }
+    // Leave pending (not running) so the next claim retries it.
+    await tx
+      .prepare(
+        "UPDATE vis_jobs SET status='pending', result=?, updated_at=now()::text WHERE id = ? AND status='running' AND attempts = ?",
+      )
+      .run(message, job.id, job.attempts);
+    return false;
   });
   if (job.type === "audit_business" && auditId && (permanent || job.attempts >= MAX_ATTEMPTS))
     await maybeFinalizeAudit(auditId);
+  // Only once the job has ended in `error` for good, and only by the attempt
+  // that ended it.
+  if (!ended) return;
+  if (!expected) await alertJobFailed(job, message);
+  if (job.type === "run_audit" && auditId)
+    await notifyAuditFailed(auditId, job.account_id);
+}
+
+// The account hears about a finished audit; it should hear about one that
+// could not finish too, instead of finding out by checking back.
+async function notifyAuditFailed(auditId: number, accountId: number) {
+  try {
+    const audit = (await db
+      .prepare("SELECT query FROM vis_audits WHERE id = ? AND account_id = ?")
+      .get(auditId, accountId)) as { query: string } | undefined;
+    if (!audit) return;
+    await sendAccountPushNotification(accountId, {
+      title: `Audit couldn't finish: ${audit.query}`,
+      body: "Open the audit to see what went wrong.",
+      url: `/app/audit/${auditId}`,
+      tag: `vs-audit-${auditId}`,
+    });
+  } catch {
+    console.error("Audit failure notification failed", { auditId });
+  }
 }
 
 // Deliberately processes at most one job per invocation, not a loop. A
@@ -519,7 +554,7 @@ export async function runWorkerLoop(): Promise<{ processed: number }> {
         AND (payload::json->>'audit_id')::bigint=?`).get(job.account_id,auditId);
       if (!usage) throw new Error("Cannot verify audit usage budget");
       if (Number(usage.spent) >= AUDIT_COMPLETED_USAGE_BUDGET_USD) {
-        await failJob(job, "Audit completed-usage budget reached ($5); remaining research stopped", true);
+        await failJob(job, "Audit completed-usage budget reached ($5); remaining research stopped", true, true);
         return { processed: 0 };
       }
     }
@@ -538,7 +573,8 @@ export async function runWorkerLoop(): Promise<{ processed: number }> {
     return { processed: 1 };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    await failJob(job, message, err instanceof PermanentJobError);
+    const permanent = err instanceof PermanentJobError;
+    await failJob(job, message, permanent, permanent);
     return { processed: 0 };
   }
 }

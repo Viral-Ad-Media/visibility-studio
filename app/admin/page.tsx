@@ -8,14 +8,33 @@ import {
   Rocket,
   DollarSign,
   AlertTriangle,
+  BellRing,
   Clock,
+  UserCheck,
 } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { serviceDb } from "@/lib/db";
 import { isPlatformAdmin } from "@/lib/platform-admin";
+import { checkQueueHealth, listOperatorAlerts } from "@/lib/alerts";
 import { logout } from "@/app/(auth)/actions";
+import { resolveAlert } from "./actions";
 
 export const dynamic = "force-dynamic";
+
+type SignupProtection = {
+  trials_24h: number;
+  free_credit_24h: number;
+  daily_free_credit_usd: number | null;
+  trials_per_network: number | null;
+  network_window_days: number | null;
+};
+
+const ALERT_KIND_LABELS: Record<string, string> = {
+  job: "Job",
+  provider: "Provider",
+  queue: "Queue",
+  signup: "Sign-up",
+};
 
 type Stats = {
   total_accounts: number;
@@ -65,7 +84,10 @@ export default async function AdminPage({
 
   if (!(await isPlatformAdmin(user))) redirect("/app");
 
-  const [stats, accounts, erroredJobs] = await Promise.all([
+  // First, so a queue that has stopped moving is in the list read below.
+  await checkQueueHealth();
+
+  const [stats, accounts, erroredJobs, alerts, protection] = await Promise.all([
     serviceDb
       .prepare(
         `SELECT
@@ -100,6 +122,20 @@ export default async function AdminPage({
          LIMIT 20`,
       )
       .all() as Promise<ErroredJob[]>,
+    listOperatorAlerts(),
+    // Null until the sign-up limits exist in this database.
+    serviceDb
+      .prepare(
+        `SELECT
+          (SELECT count(*) FROM vis_trial_claims WHERE claimed_at > now() - interval '24 hours') AS trials_24h,
+          (SELECT COALESCE(SUM(delta_usd), 0) FROM vis_credits_ledger
+            WHERE (reason = 'trial_starter_credit' OR reason LIKE 'referral\\_reward:%')
+              AND created_at::timestamptz > now() - interval '24 hours') AS free_credit_24h,
+          l.daily_free_credit_usd, l.trials_per_network, l.network_window_days
+         FROM (SELECT 1) one LEFT JOIN vis_private.trial_limits l ON true`,
+      )
+      .get()
+      .catch(() => null) as Promise<SignupProtection | null>,
   ]);
 
   const hasMore = accounts.length > PAGE_SIZE;
@@ -134,6 +170,63 @@ export default async function AdminPage({
             </form>
           </div>
         </div>
+
+        <section id="alerts" className="mb-6">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-300 mb-2">
+            <BellRing className="w-4 h-4 text-rose-400" />
+            Alerts
+            {alerts.length > 0 && (
+              <span className="text-xs px-2 py-0.5 rounded-full border bg-rose-500/10 text-rose-300 border-rose-500/30">
+                {alerts.length} open
+              </span>
+            )}
+          </h2>
+          {alerts.length === 0 ? (
+            <p className="text-sm text-slate-500">
+              Nothing needs your attention. Failed jobs, a stalled queue and
+              refused trials show up here, and on any device where you have
+              turned notifications on.
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {alerts.map((alert) => (
+                <li
+                  key={alert.id}
+                  className="card p-4 flex flex-wrap items-start justify-between gap-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs px-2 py-0.5 rounded-full border bg-slate-500/10 text-slate-300 border-slate-500/30">
+                        {ALERT_KIND_LABELS[alert.kind] ?? alert.kind}
+                      </span>
+                      <span className="text-sm font-medium text-slate-100">
+                        {alert.title}
+                      </span>
+                    </div>
+                    {alert.detail && (
+                      <p className="mt-1.5 text-xs text-slate-400 break-words">
+                        {alert.detail}
+                      </p>
+                    )}
+                    <p className="mt-1.5 text-xs text-slate-500">
+                      {alert.occurrences === 1
+                        ? "Seen once"
+                        : `Seen ${alert.occurrences} times`}
+                      {" · last "}
+                      {formatTimestamp(alert.last_seen_at)} UTC
+                    </p>
+                  </div>
+                  <form action={resolveAlert}>
+                    <input type="hidden" name="id" value={alert.id} />
+                    <button className="text-xs px-3 py-1.5 rounded-lg border border-ink-700 text-slate-300 hover:text-slate-100 hover:border-slate-500">
+                      Mark resolved
+                    </button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
           <StatCard icon={Users} label="Accounts" value={stats.total_accounts} />
@@ -174,6 +267,51 @@ export default async function AdminPage({
             tone="red"
           />
         </div>
+
+        {protection && (
+          <>
+            <h2 className="text-sm font-semibold text-slate-300 mb-2">
+              Sign-up protection
+            </h2>
+            <div className="grid sm:grid-cols-3 gap-3 mb-2">
+              <StatCard
+                icon={UserCheck}
+                label="Trials started (24h)"
+                value={protection.trials_24h}
+              />
+              <StatCard
+                icon={DollarSign}
+                label="Free credit granted (24h)"
+                value={
+                  protection.daily_free_credit_usd === null
+                    ? `$${Number(protection.free_credit_24h).toFixed(0)}`
+                    : `$${Number(protection.free_credit_24h).toFixed(0)} of $${Number(protection.daily_free_credit_usd).toFixed(0)}`
+                }
+                tone={
+                  protection.daily_free_credit_usd !== null &&
+                  Number(protection.free_credit_24h) + 20 >
+                    Number(protection.daily_free_credit_usd)
+                    ? "red"
+                    : "indigo"
+                }
+              />
+              <StatCard
+                icon={ShieldAlert}
+                label="Trials per network"
+                value={
+                  protection.trials_per_network === null
+                    ? "—"
+                    : `${protection.trials_per_network} per ${protection.network_window_days} days`
+                }
+              />
+            </div>
+            <p className="text-xs text-slate-500 mb-8">
+              New trials are refused once the day&apos;s free credit reaches
+              its budget. The limits are one row in{" "}
+              <code className="text-slate-400">vis_private.trial_limits</code>.
+            </p>
+          </>
+        )}
 
         <h2 className="text-sm font-semibold text-slate-300 mb-2">Accounts</h2>
         <div className="card overflow-x-auto mb-8">

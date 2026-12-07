@@ -36,11 +36,11 @@ Next.js 16 (App Router, `proxy.ts`), React 19, Tailwind CSS 4, Better Auth for a
 
 Use Node.js 22.12 or newer. Run `npm ci`, copy `.env.example` to `.env.local`, fill in your own credentials, and run `npm run dev`. Never commit credentials. `DATABASE_URL` must use the application database's privileged server connection; it must never be exposed to a client. Database TLS certificates are verified; provide `DATABASE_CA_CERT` when your provider requires its CA. `DATABASE_SSL=disable` is only for a local database without TLS.
 
-Run `npm test`, `npm run typecheck`, `npm run build`, and `npm audit`. CI runs these checks without credentials: sign-in settings are only read when a request arrives, so the build needs none (`.github/workflows/ci.yml`). Database tests run the Neon schema (`neon/001_visibility_schema.sql`) in PGlite. They verify tenant isolation and the onboarding, trial, audit, campaign and worker contracts.
+Run `npm test`, `npm run typecheck`, `npm run build`, and `npm audit`. CI runs these checks without credentials: sign-in settings are only read when a request arrives, so the build needs none (`.github/workflows/ci.yml`). Database tests run the Neon schema (`neon/001_visibility_schema.sql`) in PGlite. They verify tenant isolation and the onboarding, trial, audit, campaign and worker contracts, and that the `006` upgrade brings an older schema to the same trial function as a fresh install.
 
 ## Database
 
-Production runs on **Neon** PostgreSQL, with authentication by **Better Auth**, which Neon runs as a managed service (Neon Auth) in the same database. The schema is `neon/001_visibility_schema.sql`: it runs in one transaction, refuses an existing `vis_*` installation, and creates the application tables, the `vis_users` directory, the private identity map, membership policies, column grants, onboarding/trial functions and the audited queue functions. `neon/002_rehearsal_checks.sql` is a rolled-back authorization smoke test. `neon/005_better_auth_identity.sql` brings a database created before the move to Better Auth to the same identity rule; a database created from `001` does not need it. See `neon/README.md`.
+Production runs on **Neon** PostgreSQL, with authentication by **Better Auth**, which Neon runs as a managed service (Neon Auth) in the same database. The schema is `neon/001_visibility_schema.sql`: it runs in one transaction, refuses an existing `vis_*` installation, and creates the application tables, the `vis_users` directory, the private identity map, membership policies, column grants, onboarding/trial functions and the audited queue functions. `neon/002_rehearsal_checks.sql` is a rolled-back authorization smoke test. `neon/005_better_auth_identity.sql` brings a database created before the move to Better Auth to the same identity rule, and `neon/006_alerts_and_signup_guard.sql` adds operator alerts, request limits and the limits on free trial credit to a database created before they existed; a database created from `001` needs neither. See `neon/README.md`.
 
 The original Supabase project was retired in October 2026 after its data was imported into Neon. Supabase Auth, Vault, `pg_net` and `pg_cron` are no longer used anywhere in the app. Roll back the app and database together from a tested Neon backup or branch, rather than dropping structures with active jobs.
 
@@ -48,7 +48,7 @@ The original Supabase project was retired in October 2026 after its data was imp
 
 - Platform authority belongs to explicitly listed users. Account owners manage invitations and removals; acceptance requires a verified email. An account cannot lose its final owner. Members cannot grant themselves ownership through the public API.
 - The account menu selects an authorized membership. Tenant queries carry that active account in their database claims. Referral names are fetched through a server query restricted to the current account's referral rows, without granting access to referred accounts.
-- Owner trials require a verified email, serialize on the account, retain user trial history, and issue starter/referral credits in one transaction. Shared-account referrals do not earn rewards. These controls do not prevent a person from registering multiple identities; production signup abuse controls remain an operator decision.
+- Owner trials require a verified email, serialize on the account, retain user trial history, and issue starter/referral credits in one transaction. Shared-account referrals do not earn rewards. Free credit is limited as described under "Sign-up limits" below.
 - Queue admission checks entitlement and serializes estimated reservations per account. Reservations are $1 for discovery plus $1 per target business, $1 per redesign, and $0.10 per booking job. These are conservative admission estimates, not hard caps on provider usage. Completion deducts measured estimated cost and releases the reservation atomically. Provider failures release it after two attempts; exhausted reclaimed jobs stop before making another provider call. Discovery is charged even with no candidates.
 - Claimed attempts fence all final artifact, fan-out and billing writes. Six-minute abandoned leases are reclaimed after the 300-second request limit; provider calls have explicit timeouts. A remote provider request can still repeat after a crash before its result is committed; local charges and child jobs remain idempotent. Failed provider calls may incur upstream costs without a usable result.
 - Main lists show 50 rows per page. Contacts/Emails filtering and selected CSV exports apply to the displayed page. Use pagination to browse the rest. Polling runs only for active work while the tab is visible.
@@ -81,6 +81,34 @@ In Vercel Production, configure `ANTHROPIC_API_KEY` and a random `ENGINE_WEBHOOK
 Business research allows at most 3 searches and 3 page fetches, with 2,048 research output tokens and 1,536 submission tokens. Discovery allows at most 4 searches. Submission uses only the findings tool, and missing source URLs can be recovered solely from provider citations or successfully fetched pages. Research and submission timeouts are 200 and 40 seconds, below the 300-second function limit. Provider failures retry at most once; jobs reclaimed after two attempts do not call providers again.
 
 Each audit stops new research once its **completed-job estimated usage** reaches $5. This is an admission safeguard, not a hard provider invoice ceiling: concurrent in-flight requests can exceed it, and failed/timed-out provider requests may be charged upstream without reported usage. The testing credit ledger is separate from actual Anthropic funds. Set an organization or non-default workspace spend limit in Claude Console for an enforced monthly ceiling; do not rely on the $500 testing balance to restrict the provider account.
+
+## Operator alerts
+
+`/admin` lists open alerts, and each one is also pushed to every device where a platform operator has turned notifications on in the cockpit. With no such device, alerts are only shown on `/admin`. An alert is one row per kind of problem (`vis_operator_alerts`): a repeat raises its count instead of adding a row, and it is pushed again only after a cooldown, so a queue of failing jobs cannot flood a phone. "Mark resolved" closes an alert; it reopens if the problem returns.
+
+| Alert | Raised when |
+| --- | --- |
+| Provider key, funds or capacity | A job ends in `error` because the research provider rejected the key, the provider account ran out of funds, or requests were rate limited, overloaded or timed out. One alert each, however many jobs fail. |
+| Job failed | A job ends in `error` for any other reason, one alert per job type. Retries do not alert, and neither do failures the account can fix itself (no Calendly connection) or the per-audit budget stop. |
+| Queue stopped moving | Work is waiting and no job has started, finished or failed for ten minutes. Checked by the daily cron, when `/admin` is opened, and every few minutes while someone uses the cockpit. Closes itself once work moves. |
+| Trial refused | A trial was refused by one of the limits below. |
+
+The account that owns an audit is also notified when the audit could not finish, the same way it is notified when one is ready.
+
+## Sign-up limits
+
+Free credit is limited in the database, inside `vis_start_trial_for_account`, so no route can skip the check:
+
+- **One trial per mailbox.** `name+tag@` spellings, and dots in Gmail addresses, count as the same mailbox.
+- **A cap per network**: 5 trials per 30 days from one IPv4 address or one IPv6 /64.
+- **A daily budget**: $200 of starter and referral credit per 24 hours across the whole platform. Past it, new trials wait until the next day.
+- **Referral rewards per referrer**: 20 in total and 5 per day. A referral over the cap earns nothing; the referred account's own trial is unaffected.
+
+A refused trial changes nothing, so the account can try again later or unlock access instead. The numbers above are defaults held in one row, `vis_private.trial_limits`, and can be changed with SQL without a deploy, for example `UPDATE vis_private.trial_limits SET daily_free_credit_usd = 500;`.
+
+Sign-in, sign-up, emailed codes and trial starts are also rate limited per network, emailed codes per mailbox as well, and common throwaway mail domains cannot register. Only keyed hashes of networks and mailboxes are stored, never the addresses. The network hash is keyed with `NEON_AUTH_COOKIE_SECRET`; where that is unset, or the caller's address is private or unknown (local development), the per-network limits do not apply. If a counter cannot be read the request is allowed, so a database problem never locks people out of signing in.
+
+These limits bound how much free credit the platform gives away; they do not verify who a person is, and there is no bot challenge. The daily budget is the backstop for everything the other limits do not catch.
 
 ## Users from before Better Auth
 
