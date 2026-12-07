@@ -10,7 +10,7 @@ import {
   AlertTriangle,
   Clock,
 } from "lucide-react";
-import { getAuthenticatedUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { serviceDb } from "@/lib/db";
 import { isPlatformAdmin } from "@/lib/platform-admin";
 import { logout } from "@/app/(auth)/actions";
@@ -61,8 +61,7 @@ export default async function AdminPage({
   searchParams: Promise<{ page?: string }>;
 }) {
   const page = pageNumber((await searchParams).page);
-  const user = await getAuthenticatedUser();
-  if (!user) redirect("/login");
+  const user = await requireUser();
 
   if (!(await isPlatformAdmin(user))) redirect("/app");
 

@@ -29,7 +29,7 @@ it("does not construct a pg pool or attempt localhost queries when DATABASE_URL 
 
 it("blocks deployment when Auth is configured but PostgreSQL is absent", () => {
   const result = spawnSync(process.execPath, ["scripts/check-deploy-env.mjs"], {
-    env: { ...process.env, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: `pk_live_${Buffer.from("clerk.example.com$").toString("base64")}`, CLERK_SECRET_KEY: "sk_live_fixture", DATABASE_URL: "", vs_DATABASE_URL: "" },
+    env: { ...process.env, NEON_AUTH_BASE_URL: "https://ep-fixture.neonauth.example.com/neondb/auth", NEON_AUTH_COOKIE_SECRET: "fixture-cookie-secret-0123456789-abcdef", DATABASE_URL: "", vs_DATABASE_URL: "" },
     encoding: "utf8",
   });
   expect(result.status).toBe(1);

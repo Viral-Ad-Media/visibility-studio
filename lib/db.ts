@@ -58,7 +58,7 @@ types.setTypeParser(20, (val) => parseInt(val, 10));
  * ## Multi-tenancy: real RLS, not just app-level filtering
  *
  * The default export (`db`) impersonates the current logged-in user on
- * every query: it resolves the request's Clerk session to the mapped
+ * every query: it resolves the request's sign-in session to the mapped
  * `vis_users` id, then runs
  * `set_config('request.jwt.claims', ...)` + `SET LOCAL ROLE authenticated`
  * inside the same transaction as the actual query, so Postgres RLS policies

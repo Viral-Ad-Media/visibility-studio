@@ -1,25 +1,47 @@
-import { provisionNewClerkUser } from "./clerk-provisioning";
 import { cache } from "react";
 import { cookies } from "next/headers";
-import { auth, clerkClient } from "@clerk/nextjs/server";
+import { redirect } from "next/navigation";
+import { NEON_AUTH_COOKIE_PREFIX } from "@neon/auth/server";
 import { getAuthConfig } from "./auth-config";
+import { provisionVerifiedUser } from "./auth-provisioning";
+import { getAuth } from "./auth-server";
 import { serviceDb } from "./db";
 
 export type AuthenticatedUser = {
   id: string;
-  provider: "clerk";
+  provider: "better-auth";
   providerUserId: string;
   email: string | null;
   emailConfirmedAt: string | null;
   sessionId?: string;
 };
 
-export async function resolveMappedIdentity(provider: "clerk", issuer: string, subject: string) {
+/** What the auth service says about the browser's session, before any mapping. */
+export type SessionIdentity = {
+  subject: string;
+  sessionId: string;
+  email: string | null;
+  emailVerified: boolean;
+};
+
+export type SessionState =
+  | { status: "signed_out" }
+  /** Signed in, but the address has not been proven yet. Never reaches the app. */
+  | { status: "unverified"; email: string }
+  /** Verified, but no usable application user: disabled, or needs an operator. */
+  | { status: "blocked" }
+  | { status: "signed_in"; user: AuthenticatedUser };
+
+// A session and the user record it follows are written by the same service
+// milliseconds apart; this only absorbs that ordering.
+const SESSION_CLOCK_TOLERANCE_MS = 2_000;
+
+export async function resolveMappedIdentity(issuer: string, subject: string) {
   const row = await serviceDb.prepare(
     `SELECT u.id, u.email, u.email_confirmed_at, u.disabled_at
      FROM vis_private.identity_map m JOIN public.vis_users u ON u.id = m.user_id
-     WHERE m.provider = ? AND m.issuer = ? AND m.subject = ?`,
-  ).get(provider, issuer, subject);
+     WHERE m.provider = 'better-auth' AND m.issuer = ? AND m.subject = ?`,
+  ).get(issuer, subject);
   if (!row || row.disabled_at) return null;
   return {
     id: String(row.id), email: row.email ? String(row.email) : null,
@@ -27,53 +49,116 @@ export async function resolveMappedIdentity(provider: "clerk", issuer: string, s
   };
 }
 
-export const getAuthenticatedUser = cache(async (): Promise<AuthenticatedUser | null> => {
+/**
+ * Reads the session from the auth service. `fresh` skips the short-lived
+ * signed copy kept in a cookie and asks the service directly.
+ */
+export async function readSessionIdentity(fresh = false): Promise<SessionIdentity | null> {
+  const { data } = await getAuth().getSession(
+    fresh ? { query: { disableCookieCache: "true" } } : undefined,
+  );
+  const user = data?.user;
+  const session = data?.session;
+  if (!user?.id || !session?.id) return null;
+  // Set by the auth service's admin tools; not part of the SDK's user type.
+  if ((user as { banned?: boolean | null }).banned) return null;
+  if (session.userId && session.userId !== user.id) return null;
+  const expiresAt = new Date(session.expiresAt).getTime();
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return null;
+  // Anyone can register an address they do not own and hold that session.
+  // Proving the address updates the user record, so a session that started
+  // before the record last changed is never trusted afterwards: the real
+  // owner gets a new session when they verify or reset the password.
+  const startedAt = new Date(session.createdAt).getTime();
+  const userChangedAt = new Date(user.updatedAt).getTime();
+  if (
+    user.emailVerified === true &&
+    Number.isFinite(startedAt) && Number.isFinite(userChangedAt) &&
+    startedAt + SESSION_CLOCK_TOLERANCE_MS < userChangedAt
+  ) return null;
+  return {
+    subject: String(user.id),
+    sessionId: String(session.id),
+    email: typeof user.email === "string" && user.email ? user.email.toLowerCase() : null,
+    emailVerified: user.emailVerified === true,
+  };
+}
+
+export const getSessionState = cache(async (): Promise<SessionState> => {
   const config = getAuthConfig();
-  // Only Clerk-verified sessions are accepted. Legacy application-signed cookies
-  // are intentionally ignored. Check live status to honor revocation immediately.
-  const { userId, sessionId } = await auth();
-  if (!userId || !sessionId) return null;
-  const client = await clerkClient();
-  // The live session status and the user record are independent lookups, so
-  // they are fetched together; nothing is trusted until both have been checked.
-  const [session, clerkUser] = await Promise.all([
-    client.sessions.getSession(sessionId),
-    client.users.getUser(userId),
-  ]);
-  if (session.status !== "active" || session.userId !== userId) return null;
-  if (clerkUser.banned || clerkUser.locked) return null;
-  const primary = clerkUser.emailAddresses.find(e => e.id === clerkUser.primaryEmailAddressId);
-  const email = primary?.emailAddress.toLowerCase() ?? null;
-  const verified = primary?.verification?.status === "verified";
+  let identity = await readSessionIdentity();
+  // The cached copy can lag behind a verification done a moment ago, and an
+  // unverified session is rare, so confirm it with the service before
+  // sending anyone back to the code screen.
+  if (identity && !identity.emailVerified) identity = await readSessionIdentity(true);
+  if (!identity) return { status: "signed_out" };
+  // Every account has an address. One without it cannot be confirmed or
+  // matched to anyone, so it gets the sign-out screen, not the code screen.
+  if (!identity.email) return { status: "blocked" };
+  // Nothing in the application is granted to an address nobody has proven
+  // they own: not a user row, not an invitation, not operator access.
+  if (!identity.emailVerified) return { status: "unverified", email: identity.email };
 
   // A known identity resolves with one read. Provisioning takes a global
   // advisory lock, so it only runs the first time an identity is seen.
-  let mapped = await resolveMappedIdentity("clerk", config.issuer, userId);
+  let mapped = await resolveMappedIdentity(config.issuer, identity.subject);
   if (!mapped) {
-    await provisionNewClerkUser(serviceDb, {
-      subject: userId, issuer: config.issuer, externalId: clerkUser.externalId,
-      email, verifiedAt: verified ? new Date().toISOString() : null,
+    const outcome = await provisionVerifiedUser(serviceDb, {
+      subject: identity.subject, issuer: config.issuer,
+      email: identity.email, verifiedAt: new Date().toISOString(),
     });
-    mapped = await resolveMappedIdentity("clerk", config.issuer, userId);
-    if (!mapped) return null;
+    if (outcome === "disabled" || outcome === "needs_mapping") return { status: "blocked" };
+    mapped = await resolveMappedIdentity(config.issuer, identity.subject);
+    if (!mapped) return { status: "blocked" };
   }
 
-  // Keep the first confirmation time, and write only when Clerk's email or
-  // verification state differs from what is stored.
-  const emailConfirmedAt = verified ? (mapped.emailConfirmedAt ?? new Date().toISOString()) : null;
-  if (mapped.email !== email || mapped.emailConfirmedAt !== emailConfirmedAt) {
+  // Keep the first confirmation time, and write only when the address or its
+  // confirmation differs from what is stored.
+  const emailConfirmedAt = mapped.emailConfirmedAt ?? new Date().toISOString();
+  if (mapped.email !== identity.email || mapped.emailConfirmedAt !== emailConfirmedAt) {
     await serviceDb.prepare(
       `UPDATE public.vis_users SET email = ?, email_confirmed_at = ? WHERE id = ? AND disabled_at IS NULL`,
-    ).run(email, emailConfirmedAt, mapped.id);
+    ).run(identity.email, emailConfirmedAt, mapped.id);
   }
-  return { ...mapped, email, emailConfirmedAt, provider: "clerk", providerUserId: userId, sessionId };
+  return {
+    status: "signed_in",
+    user: {
+      ...mapped, email: identity.email, emailConfirmedAt,
+      provider: "better-auth", providerUserId: identity.subject, sessionId: identity.sessionId,
+    },
+  };
 });
 
-export async function clerkSignOutCurrentUser(): Promise<void> {
-  const { sessionId } = await auth();
-  if (sessionId) await (await clerkClient()).sessions.revokeSession(sessionId);
-  const jar = await cookies();
-  jar.delete("vis_clerk_session");
-  jar.delete("__session");
+export const getAuthenticatedUser = cache(async (): Promise<AuthenticatedUser | null> => {
+  const state = await getSessionState();
+  return state.status === "signed_in" ? state.user : null;
+});
+
+/**
+ * For pages that need a signed-in user: returns the user, or sends the
+ * browser to the screen that fits why there is none.
+ */
+export async function requireUser(): Promise<AuthenticatedUser> {
+  const state = await getSessionState();
+  if (state.status === "signed_in") return state.user;
+  if (state.status === "unverified") redirect("/verify-email");
+  redirect(state.status === "blocked" ? "/login?error=blocked" : "/login");
 }
 
+/** Ends the session at the auth service and removes its cookies here. */
+export async function signOutCurrentUser(): Promise<void> {
+  try {
+    const { error } = await getAuth().signOut();
+    if (error) console.error(`auth: sign-out was not confirmed (${error.code ?? error.status})`);
+  } catch {
+    console.error("auth: sign-out could not reach the auth service");
+  }
+  // Always, so this browser is signed out even when the service is unreachable.
+  const jar = await cookies();
+  for (const cookie of jar.getAll()) {
+    if (!cookie.name.startsWith(NEON_AUTH_COOKIE_PREFIX)) continue;
+    // `__Secure-` cookies can only be changed by a Secure Set-Cookie, which
+    // a plain delete does not send.
+    jar.set(cookie.name, "", { path: "/", secure: true, httpOnly: true, sameSite: "lax", maxAge: 0 });
+  }
+}

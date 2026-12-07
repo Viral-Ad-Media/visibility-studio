@@ -5,7 +5,7 @@ Multi-tenant SaaS that turns a local-business niche and location ("Dentists in A
 The app has two halves:
 
 - **Marketing site** at `/` (`/about`, `/pricing`, `/faq`, `/terms`, `/privacy`): static pages that pitch the product.
-- **Cockpit** under `/app/*`, behind Clerk sign-in and the trial/access paywall: audits, campaigns, contacts, the email queue, referrals, the audit trail and settings. Platform operators also get `/admin`.
+- **Cockpit** under `/app/*`, behind sign-in and the trial/access paywall: audits, campaigns, contacts, the email queue, referrals, the audit trail and settings. Platform operators also get `/admin`.
 
 ## Screenshots
 
@@ -30,17 +30,17 @@ Jobs are woken by the app itself (`lib/engine/dispatch.ts` → `POST /api/engine
 
 ## Tech stack
 
-Next.js 16 (App Router, `proxy.ts`), React 19, Tailwind CSS 4, Clerk for authentication, Neon PostgreSQL with row-level security on every tenant table, the Anthropic SDK for the engine, Stripe Checkout for access and credit packs, and Vitest + PGlite for tests.
+Next.js 16 (App Router, `proxy.ts`), React 19, Tailwind CSS 4, Better Auth for authentication (run as a managed service by Neon), Neon PostgreSQL with row-level security on every tenant table, the Anthropic SDK for the engine, Stripe Checkout for access and credit packs, and Vitest + PGlite for tests.
 
 ## Development
 
 Use Node.js 22.12 or newer. Run `npm ci`, copy `.env.example` to `.env.local`, fill in your own credentials, and run `npm run dev`. Never commit credentials. `DATABASE_URL` must use the application database's privileged server connection; it must never be exposed to a client. Database TLS certificates are verified; provide `DATABASE_CA_CERT` when your provider requires its CA. `DATABASE_SSL=disable` is only for a local database without TLS.
 
-Run `npm test`, `npm run typecheck`, `npm run build`, and `npm audit`. CI runs these checks without live credentials: the build step sets placeholder Clerk keys that pass the format check and point at no Clerk instance (`.github/workflows/ci.yml`). Database tests run the Neon schema (`neon/001_visibility_schema.sql`) in PGlite. They verify tenant isolation and the onboarding, trial, audit, campaign and worker contracts.
+Run `npm test`, `npm run typecheck`, `npm run build`, and `npm audit`. CI runs these checks without credentials: sign-in settings are only read when a request arrives, so the build needs none (`.github/workflows/ci.yml`). Database tests run the Neon schema (`neon/001_visibility_schema.sql`) in PGlite. They verify tenant isolation and the onboarding, trial, audit, campaign and worker contracts.
 
 ## Database
 
-Production runs on **Neon** PostgreSQL, with authentication by **Clerk**. The schema is `neon/001_visibility_schema.sql`: it runs in one transaction, refuses an existing `vis_*` installation, and creates the application tables, the `vis_users` directory, the private Clerk identity map, membership policies, column grants, onboarding/trial functions and the audited queue functions. `neon/002_rehearsal_checks.sql` is a rolled-back authorization smoke test. See `neon/README.md`.
+Production runs on **Neon** PostgreSQL, with authentication by **Better Auth**, which Neon runs as a managed service (Neon Auth) in the same database. The schema is `neon/001_visibility_schema.sql`: it runs in one transaction, refuses an existing `vis_*` installation, and creates the application tables, the `vis_users` directory, the private identity map, membership policies, column grants, onboarding/trial functions and the audited queue functions. `neon/002_rehearsal_checks.sql` is a rolled-back authorization smoke test. `neon/005_better_auth_identity.sql` brings a database created before the move to Better Auth to the same identity rule; a database created from `001` does not need it. See `neon/README.md`.
 
 The original Supabase project was retired in October 2026 after its data was imported into Neon. Supabase Auth, Vault, `pg_net` and `pg_cron` are no longer used anywhere in the app. Roll back the app and database together from a tested Neon backup or branch, rather than dropping structures with active jobs.
 
@@ -56,9 +56,13 @@ The original Supabase project was retired in October 2026 after its data was imp
 
 Sonnet 5 pricing was rechecked against the [official model reference](https://platform.claude.com/docs/en/models/sonnet-5/overview) on October 5, 2026. Recheck token, cache and research-tool rates before changing models. Default calls use standard global pricing; estimates are not a provider invoice reconciliation.
 
-## Clerk configuration on Vercel
+## Sign-in configuration on Vercel
 
-Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` from the same Clerk instance (both `live` or both `test`) for each Vercel environment that serves users, and set `NEXT_PUBLIC_SITE_URL` to that deployment's canonical origin. When it is unset on Vercel, `lib/site-url.ts` falls back to the project's production domain (`VERCEL_PROJECT_PRODUCTION_URL`), so the Calendly redirect, referral links, sitemap and share metadata never point at localhost; set the variable explicitly once a custom domain is attached. Next.js inlines public variables at build time, so redeploy after changing them. `vercel.json` builds with `npm run build:deploy`, which checks the Clerk keys and `DATABASE_URL` without printing them. The Preview environment holds live-format placeholder keys, so preview deployments build and serve the public pages while nobody can sign in. Test-format placeholders do not work there: on a test key Clerk redirects every page load to its instance. Give Preview real keys only together with its own database. The proxy returns a non-cacheable 503 and denies access if the Clerk configuration is missing. Sign-in, sign-up, password recovery and account security are Clerk's hosted components (`/login`, `/signup`, `/app/security`).
+Sign-in needs two settings. `NEON_AUTH_BASE_URL` is the address of the project's Neon Auth service; the Neon integration for Vercel supplies it (this project reads the integration's `vs_NEON_AUTH_BASE_URL` when the unprefixed name is unset). `NEON_AUTH_COOKIE_SECRET` is the app's own: at least 32 random characters (`openssl rand -base64 32`), stored as a sensitive variable in Vercel Production only. It signs a short-lived copy of the session, so anyone who holds it can sign in as anyone: never reuse it between environments or give it a placeholder value. Also set `NEXT_PUBLIC_SITE_URL` to the deployment's canonical origin. When it is unset on Vercel, `lib/site-url.ts` falls back to the project's production domain (`VERCEL_PROJECT_PRODUCTION_URL`), so the Calendly redirect, referral links, sitemap and share metadata never point at localhost; set the variable explicitly once a custom domain is attached. Next.js inlines public variables at build time, so redeploy after changing them.
+
+`vercel.json` builds with `npm run build:deploy`, which checks these settings and `DATABASE_URL` without printing them. A production build fails without both sign-in settings. A preview build passes without the cookie secret and runs with sign-in off: the proxy answers every protected route with a non-cacheable 503, so branch code cannot reach account data even though previews share the production database. Give Preview its own cookie secret only together with its own database and its own Neon Auth branch.
+
+Sign-in, sign-up, email confirmation, password reset and account security are the app's own screens (`/login`, `/signup`, `/verify-email`, `/forgot-password`, `/reset-password`, `/app/security`). They call the auth service from the server (`app/(auth)/actions.ts`, `lib/auth-server.ts`); no auth API is mounted under `/api`, and the browser only holds httpOnly cookies. A new address must be confirmed with an emailed code before the app creates a user for it. Neon's shared mail sender is meant for development; configure your own SMTP in the Neon console before opening sign-up to the public.
 
 ## PostgreSQL configuration on Vercel
 
@@ -78,6 +82,6 @@ Business research allows at most 3 searches and 3 page fetches, with 2,048 resea
 
 Each audit stops new research once its **completed-job estimated usage** reaches $5. This is an admission safeguard, not a hard provider invoice ceiling: concurrent in-flight requests can exceed it, and failed/timed-out provider requests may be charged upstream without reported usage. The testing credit ledger is separate from actual Anthropic funds. Set an organization or non-default workspace spend limit in Claude Console for an enforced monthly ceiling; do not rely on the $500 testing balance to restrict the provider account.
 
-## Clerk migration
+## Users from before Better Auth
 
-The [Clerk migration plan](docs/auth/clerk-migration.md) records how existing UUIDs, memberships and transaction-scoped RLS were preserved when authentication moved from Supabase Auth to Clerk. Imported users keep their original UUID through the identity map; new verified Clerk users are provisioned on first sign-in.
+Application users live in `vis_users` and keep one id for life; everything a tenant owns hangs from it. `vis_private.identity_map` records which sign-in identity belongs to which user. A user who predates Better Auth registers again with the same address, confirms it with the emailed code, and is linked to their original user on that first sign-in (`lib/auth-provisioning.ts`). Passwords could not be carried over, so each of those users chooses a new one. An address that already has a Better Auth identity is never linked to a second one by email.

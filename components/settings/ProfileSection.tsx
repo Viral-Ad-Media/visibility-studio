@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ShieldCheck } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 
-// Password, email and sign-in methods are managed by Clerk on /app/security.
+// The password and signed-in devices are managed on /app/security.
 export default function ProfileSection({ email }: { email: string }) {
   return (
     <div className="grid gap-4 lg:grid-cols-2 items-start">
@@ -20,8 +20,7 @@ export default function ProfileSection({ email }: { email: string }) {
             Password &amp; security
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            Update your password, connected sign-in methods, and active
-            sessions.
+            Change your password and sign out of other devices.
           </p>
         </div>
         <Link

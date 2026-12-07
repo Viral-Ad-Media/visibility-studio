@@ -5,7 +5,7 @@ import type {
   WorkspaceInvite,
   WorkspaceOption,
 } from "@/components/TopBar";
-import { getAuthenticatedUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import db, { getRequestAccount, serviceDb } from "@/lib/db";
 import { getCreditBalance } from "@/lib/billing";
 import { isPlatformAdmin } from "@/lib/platform-admin";
@@ -19,10 +19,11 @@ export default async function CockpitLayout({
 }: {
   children: React.ReactNode;
 }) {
+  // First, so a signed-out, unverified or unmatched visitor is sent to the
+  // right screen instead of failing on the first database read.
+  const user = await requireUser();
   const { userId, accountId, role } = await getRequestAccount();
   if (!accountId) redirect("/onboarding");
-
-  const user = await getAuthenticatedUser();
 
   const [account, creditBalance, admin, accounts, notifications, invites] =
     await Promise.all([
@@ -52,7 +53,7 @@ export default async function CockpitLayout({
         )
         .all()
         .catch(() => []) as Promise<NotificationItem[]>,
-      user?.emailConfirmedAt && user.email
+      user.emailConfirmedAt && user.email
         ? (serviceDb
             .prepare(
               `SELECT i.account_id, a.name
@@ -91,7 +92,7 @@ export default async function CockpitLayout({
         accountId={accountId}
         accountName={account!.name}
         role={role ?? "member"}
-        userEmail={user?.email ?? null}
+        userEmail={user.email}
         accounts={accounts}
         invites={invites}
         notifications={notifications}
