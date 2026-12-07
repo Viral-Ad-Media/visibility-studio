@@ -5,6 +5,12 @@ const nextConfig = {
   // else, so Vercel and `npm run build` behave exactly as before.
   output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   poweredByHeader: false,
+  env: {
+    // The sign-up bot check (lib/bot-check.ts) only works on Vercel. Written
+    // into the browser and server code at build time, so the two always agree
+    // on whether it is on. Empty in the Docker build and in `npm run build`.
+    BOT_CHECK: process.env.VERCEL ? "on" : "",
+  },
   experimental: {
     // `next dev` only. On a drive where macOS keeps a "._" file beside every
     // file (exFAT, FAT), Turbopack cannot reopen its saved dev cache and the

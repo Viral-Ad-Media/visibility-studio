@@ -55,7 +55,10 @@ it("never shows text that came from the query string", () => {
     expect(authNoticeMessage(crafted)).toBeNull();
   }
   // Copy stays plain: nothing about how the product works behind the scenes.
-  for (const code of ["missing", "invalid", "exists", "code", "rate", "send", "blocked", "unavailable"]) {
+  for (const code of ["missing", "invalid", "exists", "code", "rate", "send", "blocked", "unavailable", "bot"]) {
     expect(authErrorMessage(code)).not.toMatch(/engine|automatic|command/i);
   }
+  // A person refused by the bot check is told what to do, never called a bot.
+  expect(authErrorMessage("bot")).toMatch(/reload this page/i);
+  expect(authErrorMessage("bot")).not.toMatch(/\bbot\b|robot|suspicious/i);
 });

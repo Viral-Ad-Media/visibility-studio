@@ -326,7 +326,8 @@ second reward mechanism.
   trial-start, and the trial itself is limited — see "Sign-up limits" below. A referral over the
   cap keeps `status = 'pending'` and gets `ineligible_reason` (`referrer_limit` /
   `referrer_daily_limit`); the referred account's own trial still starts. `/app/referrals` shows
-  those as "limit reached". There is still no CAPTCHA or bot challenge.
+  those as "limit reached". Sign-up itself has an invisible bot check — also under "Sign-up
+  limits".
 - **Verified via a rolled-back transaction** against production (fake user row +
   `set_config('request.jwt.claims', ...)` impersonation, wrapped in `BEGIN`/`ROLLBACK`) rather
   than a real signup: referral created `pending` on signup, flipped to `rewarded` with both
@@ -377,9 +378,10 @@ Problems the people running the platform should hear about before a tenant repor
 
 - **One row per kind of problem, not per event.** `vis_operator_alerts` is keyed by `alert_key`
   (`provider:key`, `provider:funds`, `provider:capacity`, `job:<type>`, `queue:stalled`,
-  `signup:<refusal>`). `raiseOperatorAlert()` upserts: a repeat raises `occurrences`, updates the
-  detail and reopens a resolved row. It never throws into the flow that raised it, and tolerates
-  the table not existing yet.
+  `signup:<refusal>`, `signup:bot_refused`, `signup:bot_check_unavailable`).
+  `raiseOperatorAlert()` upserts: a repeat raises `occurrences`, updates the detail and reopens a
+  resolved row. It never throws into the flow that raised it, and tolerates the table not
+  existing yet.
 - **Push is cooldown-gated.** `notified_at` is claimed in one `UPDATE … RETURNING`, so two
   concurrent raises push once. `sendOperatorPushNotification()` (`lib/web-push.ts`) sends to every
   push subscription whose user is in `vis_platform_admins`. An operator who has not turned
@@ -430,8 +432,31 @@ is in the database, not in routes.
   as the `limit` and `email_disposable` codes in `lib/auth-forms.ts`.
 - **Throwaway inboxes**: `isDisposableEmail()` holds a short built-in list of common domains and
   is checked at sign-up only. It is a speed bump; the daily budget is the backstop.
-- **Not built**: an invisible bot challenge (Vercel BotID). It can only be proven on a live
-  deployment and a false positive blocks real sign-ups, so it needs its own rollout.
+- **Bot check on sign-up** (Vercel BotID, nothing for the person to solve).
+  `instrumentation-client.ts` adds proof of a real browser to the sign-up form's own request
+  (`POST /signup`, the Server Action). `signUp()` asks for the verdict through
+  `checkSignUpForBot()` (`lib/bot-check.ts`) after field validation and before the throwaway-inbox
+  check, the rate limit and the auth service. A refusal reaches the screen as the `bot` code in
+  `lib/auth-forms.ts` and raises `signup:bot_refused` (pushed once a day at most).
+  - **Vercel only.** `next.config.mjs` writes `BOT_CHECK` into the browser and server code at
+    build time (`on` when `VERCEL` is set), so the server never asks for proof the browser was not
+    built to send. It is off in `next dev`, the Docker build and CI. `SIGNUP_BOT_CHECK=off` turns
+    the server half off (an environment change, so it needs a redeploy).
+  - **Fails open.** If `checkBotId()` throws (for example the project's OIDC option is off), the
+    sign-up goes through and `signup:bot_check_unavailable` is raised with the reason.
+  - **The request must be sent by the page's scripts.** A form posted before they run, or with
+    JavaScript off, carries no proof. So the sign-up button stays disabled until they run
+    (`SubmitButton`'s `waitForPage`) and a `<noscript>` note says why. If the script that makes
+    the proof cannot load, `sendWithoutProofOnFailure()` (`lib/bot-check-fetch.ts`) sends the
+    request anyway, so the person gets the `bot` message instead of the error page.
+  - **Moving the sign-up form** to another path means updating `BOT_CHECKED_REQUESTS` in
+    `lib/bot-check-fetch.ts`; a request the server checks but that list misses is refused every
+    time. `tests/bot-check.test.ts` holds the two together.
+  - **Testing it.** It can only be proven on a live deployment: a sign-up sent with `curl` must
+    come back as `/signup?error=bot`, and one from the page must not. Locally `checkBotId()` has
+    no verdict service to ask.
+  - **Deep Analysis** is a paid Vercel setting (Firewall → Rules), billed per check. The code
+    works at either level; never turn it on without the owner's say-so.
 - **Deploy order**: apply `neon/006_alerts_and_signup_guard.sql` first (additive; the previous app
   keeps working against it), then deploy the app. The new code tolerates the tables being absent,
   but the limits only exist once the function is replaced. Keep the function body in `001` and

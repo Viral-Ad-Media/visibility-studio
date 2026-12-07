@@ -24,6 +24,7 @@ const ERRORS = {
   attempts: "Too many wrong codes. Send a new one and try again.",
   rate: "Too many attempts. Wait a minute, then try again.",
   limit: "Too many attempts. Try again later.",
+  bot: "We couldn't verify your browser. Reload this page and try again. If you use a content blocker, turn it off for this site first.",
   send: "We couldn't send the code. Wait a minute, then send a new one.",
   blocked: "This sign-in can't be matched to a workspace. Contact support for help.",
   unavailable: "Something went wrong on our side. Try again in a moment.",

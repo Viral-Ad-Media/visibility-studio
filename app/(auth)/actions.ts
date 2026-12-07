@@ -2,6 +2,8 @@
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
+import { raiseOperatorAlert } from "@/lib/alerts";
 import { readSessionIdentity, signOutCurrentUser } from "@/lib/auth";
 import {
   PASSWORD_MAX_LENGTH,
@@ -18,6 +20,7 @@ import {
   rememberPendingEmail,
 } from "@/lib/auth-pending-email";
 import { getAuth, getEmailCodes } from "@/lib/auth-server";
+import { checkSignUpForBot } from "@/lib/bot-check";
 import db from "@/lib/db";
 import { LIMITS, withinLimit } from "@/lib/rate-limit";
 import { isDisposableEmail, mailboxKey, networkKey } from "@/lib/signup-guard";
@@ -114,6 +117,14 @@ export async function signUp(formData: FormData) {
   await rememberPendingEmail(email, "sign-up");
   const problem = password ? passwordProblem(password) : "missing";
   if (problem) redirect(authUrl("/signup", { error: problem, ref }));
+  // Asked before anything that costs: a request with no proof of a real
+  // browser stops here and does not use up its network's sign-up allowance.
+  const botCheck = await checkSignUpForBot();
+  if (botCheck.alert) {
+    const { alert } = botCheck;
+    after(() => raiseOperatorAlert(alert));
+  }
+  if (botCheck.refused) redirect(authUrl("/signup", { error: "bot", ref }));
   // A throwaway inbox is the cheapest way to take the free trial twice.
   if (isDisposableEmail(email)) redirect(authUrl("/signup", { error: "email_disposable", ref }));
   if (!(await withinLimit(LIMITS.signUp, await callerNetwork())))
