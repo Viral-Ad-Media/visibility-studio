@@ -349,36 +349,76 @@ export async function sendAccountPushNotification(
       auth: string;
     }[];
 
-    if (rows.length === 0) return { sent: 0, removed: 0 };
-
-    let sent = 0;
-    const staleIds: number[] = [];
-
-    await Promise.allSettled(
-      rows.map(async (row) => {
-        const res = await sendPushToSubscription(
-          {
-            endpoint: row.endpoint,
-            keys: { p256dh: row.p256dh, auth: row.auth },
-          },
-          payload,
-        );
-        if (res.ok) sent++;
-        else if (res.gone) staleIds.push(row.id);
-      }),
-    );
-
-    if (staleIds.length > 0) {
-      await serviceDb
-        .prepare("DELETE FROM public.vis_push_subscriptions WHERE id = ANY(?)")
-        .run([staleIds])
-        .catch(() => {});
-    }
-
-    return { sent, removed: staleIds.length };
+    return await deliverToSubscriptions(rows, payload);
   } catch (err) {
     console.error("Push notification dispatch failed", {
       accountId,
+      error: err instanceof Error ? err.message : "unknown",
+    });
+    return { sent: 0, removed: 0 };
+  }
+}
+
+type SubscriptionRow = {
+  id: number;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+};
+
+/** Sends to each device and deletes the subscriptions the push service has dropped. */
+async function deliverToSubscriptions(
+  rows: SubscriptionRow[],
+  payload: PushNotificationPayload,
+): Promise<{ sent: number; removed: number }> {
+  if (rows.length === 0) return { sent: 0, removed: 0 };
+
+  let sent = 0;
+  const staleIds: number[] = [];
+
+  await Promise.allSettled(
+    rows.map(async (row) => {
+      const res = await sendPushToSubscription(
+        {
+          endpoint: row.endpoint,
+          keys: { p256dh: row.p256dh, auth: row.auth },
+        },
+        payload,
+      );
+      if (res.ok) sent++;
+      else if (res.gone) staleIds.push(row.id);
+    }),
+  );
+
+  if (staleIds.length > 0) {
+    await serviceDb
+      .prepare("DELETE FROM public.vis_push_subscriptions WHERE id = ANY(?)")
+      .run([staleIds])
+      .catch(() => {});
+  }
+
+  return { sent, removed: staleIds.length };
+}
+
+/**
+ * Sends a Web Push notification to every device a platform operator has
+ * subscribed, whichever workspace they subscribed it from. Never throws into
+ * caller flows.
+ */
+export async function sendOperatorPushNotification(
+  payload: PushNotificationPayload,
+): Promise<{ sent: number; removed: number }> {
+  try {
+    const rows = (await serviceDb
+      .prepare(
+        `SELECT s.id, s.endpoint, s.p256dh, s.auth
+         FROM public.vis_push_subscriptions s
+         JOIN public.vis_platform_admins a ON a.user_id = s.user_id`,
+      )
+      .all()) as SubscriptionRow[];
+    return await deliverToSubscriptions(rows, payload);
+  } catch (err) {
+    console.error("Operator push notification dispatch failed", {
       error: err instanceof Error ? err.message : "unknown",
     });
     return { sent: 0, removed: 0 };

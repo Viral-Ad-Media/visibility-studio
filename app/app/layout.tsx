@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import CockpitShell from "@/components/CockpitShell";
 import type {
   NotificationItem,
@@ -7,6 +8,7 @@ import type {
 } from "@/components/TopBar";
 import { requireUser } from "@/lib/auth";
 import db, { getRequestAccount, serviceDb } from "@/lib/db";
+import { checkQueueHealth, queueHealthCheckDue } from "@/lib/alerts";
 import { getCreditBalance } from "@/lib/billing";
 import { isPlatformAdmin } from "@/lib/platform-admin";
 import { hasAppAccess, type Account } from "@/lib/shared";
@@ -68,6 +70,11 @@ export default async function CockpitLayout({
     ]);
 
   if (!hasAppAccess(account)) redirect("/billing");
+
+  // Someone using the app is the moment a stuck queue matters, and the only
+  // regular traffic there is to notice it on. Runs after the response, and at
+  // most once every few minutes per server instance.
+  if (queueHealthCheckDue()) after(() => checkQueueHealth());
 
   const onTrial = !account!.access_granted && !!account!.trial_ends_at;
   const trialDaysLeft = onTrial

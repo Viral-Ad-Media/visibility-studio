@@ -5,6 +5,8 @@ import {
   engineWakesNeeded,
   wakeEngineAfterResponse,
 } from "@/lib/engine/dispatch";
+import { checkQueueHealth } from "@/lib/alerts";
+import { pruneRateLimits } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 // A single business audit is 2 sequential Claude calls with web_search/
@@ -37,6 +39,10 @@ export async function GET(req: Request) {
   if (!token || !secretMatches(token, process.env.CRON_SECRET)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
+  // Before draining, so a queue that sat still until this run is reported
+  // even though the run is about to move it. Neither call throws.
+  await checkQueueHealth();
+  await pruneRateLimits();
   return drain();
 }
 

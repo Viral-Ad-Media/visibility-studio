@@ -10,6 +10,7 @@ export const PASSWORD_MAX_LENGTH = 128;
 const ERRORS = {
   missing: "Enter your email and password.",
   email: "Enter a valid email address.",
+  email_disposable: "Use a permanent email address. Temporary inboxes can't be used to sign up.",
   invalid: "That email and password don't match. Try again, or reset your password.",
   exists: "There's already an account for that email. Sign in instead.",
   password_short: `Use a password of at least ${PASSWORD_MIN_LENGTH} characters.`,
@@ -22,6 +23,7 @@ const ERRORS = {
   code_expired: "That code has expired. Send a new one.",
   attempts: "Too many wrong codes. Send a new one and try again.",
   rate: "Too many attempts. Wait a minute, then try again.",
+  limit: "Too many attempts. Try again later.",
   send: "We couldn't send the code. Wait a minute, then send a new one.",
   blocked: "This sign-in can't be matched to a workspace. Contact support for help.",
   unavailable: "Something went wrong on our side. Try again in a moment.",

@@ -322,9 +322,11 @@ second reward mechanism.
   the account's own link/code (copy buttons), total earned, and a table of everyone referred with
   pending/rewarded status — all read directly via the impersonated `db` connection, no new API
   route needed (RLS already scopes it correctly).
-- **No anti-abuse beyond the reward being gated on trial-start** (no CAPTCHA, no per-IP/device
-  cap on signups) — same accepted v1 posture as the rest of this app's pre-launch billing surface
-  ("solo testing" reasoning already used elsewhere); revisit before a real public launch.
+- **Rewards are capped per referrer** (20 for life, 5 per day by default) on top of being gated on
+  trial-start, and the trial itself is limited — see "Sign-up limits" below. A referral over the
+  cap keeps `status = 'pending'` and gets `ineligible_reason` (`referrer_limit` /
+  `referrer_daily_limit`); the referred account's own trial still starts. `/app/referrals` shows
+  those as "limit reached". There is still no CAPTCHA or bot challenge.
 - **Verified via a rolled-back transaction** against production (fake user row +
   `set_config('request.jwt.claims', ...)` impersonation, wrapped in `BEGIN`/`ROLLBACK`) rather
   than a real signup: referral created `pending` on signup, flipped to `rewarded` with both
@@ -366,6 +368,74 @@ layout).
   selects `is_platform_admin` alongside the existing account row and passes it to `Nav.tsx`, which
   renders a distinctly-styled (rose, not indigo) "Admin" link only when true — every other account
   never sees it at all.
+
+## Operator alerts
+
+Problems the people running the platform should hear about before a tenant reports them.
+`lib/alerts.ts` is the only writer; the schema is in `neon/006_alerts_and_signup_guard.sql` (and
+`001` for a fresh install).
+
+- **One row per kind of problem, not per event.** `vis_operator_alerts` is keyed by `alert_key`
+  (`provider:key`, `provider:funds`, `provider:capacity`, `job:<type>`, `queue:stalled`,
+  `signup:<refusal>`). `raiseOperatorAlert()` upserts: a repeat raises `occurrences`, updates the
+  detail and reopens a resolved row. It never throws into the flow that raised it, and tolerates
+  the table not existing yet.
+- **Push is cooldown-gated.** `notified_at` is claimed in one `UPDATE … RETURNING`, so two
+  concurrent raises push once. `sendOperatorPushNotification()` (`lib/web-push.ts`) sends to every
+  push subscription whose user is in `vis_platform_admins`. An operator who has not turned
+  notifications on in the cockpit gets nothing pushed and only sees `/admin`.
+- **Failed jobs**: `failJob()` in `lib/engine/worker.ts` calls `alertJobFailed()` only when that
+  attempt moved the job to terminal `error` (not on a retry, not for a stale attempt).
+  `classifyJobFailure()` folds provider failures into three shared alerts, so a dead
+  `ANTHROPIC_API_KEY` during a 20-business audit is one alert with a count, not twenty.
+  `expected` failures do not alert: `PermanentJobError` (tenant-fixable, e.g. no Calendly
+  connection) and the per-audit budget stop. A `run_audit` that ends in error also pushes
+  "Audit couldn't finish" to the account itself.
+- **Stalled queue**: `checkQueueHealth()` — claimable work exists and no job row has changed for
+  ten minutes. A long audit is not a stall, because its other jobs keep finishing. It runs from
+  the daily cron `GET`, from `/admin`, and from `app/app/layout.tsx` after the response
+  (`queueHealthCheckDue()`, at most every five minutes per server instance). It resolves its own
+  alert once work moves. It reports; it does not wake the engine.
+- **`/admin`** lists open alerts with a "Mark resolved" Server Action (`app/admin/actions.ts`,
+  which re-checks `isPlatformAdmin`). Resolving clears `notified_at`, so a recurrence is pushed
+  straight away.
+
+## Sign-up limits
+
+Limits on free credit and on the screens anyone can reach without an account. The enforcement
+is in the database, not in routes.
+
+- **`vis_start_trial_for_account()` refuses** by raising `trial_already_used` (another user's
+  claim has the same mailbox), `trial_network_limit` (default 5 trials per network per 30 days) or
+  `trial_daily_limit` (default $200 of starter + referral credit per 24 hours, platform-wide). A
+  refusal changes nothing, so the account can retry later or pay. It takes one advisory lock so two
+  starts cannot both slip under a limit. `lib/signup-guard.ts`'s `trialRefusal()` maps each name to
+  the customer message, the HTTP status and an operator alert; `POST /api/billing/start-trial` uses
+  it.
+- **The limits are one row**, `vis_private.trial_limits`, changed with SQL and no deploy. A missing
+  row disables the limits rather than blocking every trial.
+- **The function never trusts the caller for its signals.** The route records what the server saw
+  (`recordTrialSignal()` → `vis_private.trial_signals`, on `serviceDb`) before calling the function
+  on the impersonated connection; the function reads that row by `current_user_id()`.
+  `authenticated` has no privilege on the signals, limits, counters or alerts tables. With no
+  signal recorded, only the daily budget applies.
+- **Only hashes are stored.** Network = HMAC-SHA256 keyed with `NEON_AUTH_COOKIE_SECRET` over the
+  IPv4 address or the IPv6 /64, taken from `x-vercel-forwarded-for`; null for private and loopback
+  addresses, so local development is never limited. Mailbox = SHA-256 of the normalized address
+  (`+tag` removed, Gmail dots removed, `googlemail.com` folded into `gmail.com`).
+- **Request limits**: `lib/rate-limit.ts`, fixed windows in `vis_private.rate_limits`, used by the
+  Server Actions in `app/(auth)/actions.ts` (sign-in, sign-up, emailed codes per network and per
+  mailbox) and the trial route. `withinLimit()` **fails open** on a database error or a null
+  subject: a broken counter must not lock everyone out of signing in. Outcomes reach the screens
+  as the `limit` and `email_disposable` codes in `lib/auth-forms.ts`.
+- **Throwaway inboxes**: `isDisposableEmail()` holds a short built-in list of common domains and
+  is checked at sign-up only. It is a speed bump; the daily budget is the backstop.
+- **Not built**: an invisible bot challenge (Vercel BotID). It can only be proven on a live
+  deployment and a false positive blocks real sign-ups, so it needs its own rollout.
+- **Deploy order**: apply `neon/006_alerts_and_signup_guard.sql` first (additive; the previous app
+  keeps working against it), then deploy the app. The new code tolerates the tables being absent,
+  but the limits only exist once the function is replaced. Keep the function body in `001` and
+  `006` identical — `tests/trial-limits.test.ts` compares them.
 
 ## Content rules (non-negotiable)
 

@@ -17,4 +17,12 @@ A new address is provisioned transactionally the first time it signs in with a v
 
 `005_better_auth_identity.sql` is for a database created before the move to Better Auth. It makes the identity map accept only Better Auth identities for new rows and leaves earlier rows in place. Apply it before deploying the Better Auth version of the app. Deleting the earlier rows is optional, permanent, and described at the end of that file.
 
+## Alerts and sign-up limits
+
+`006_alerts_and_signup_guard.sql` is for a database created before operator alerts and the limits on free trial credit. It adds four tables (`vis_operator_alerts`, `vis_private.rate_limits`, `vis_private.trial_signals`, `vis_private.trial_limits`), three nullable columns, and a new body for `vis_start_trial_for_account` with the same signature, owner and grants. Everything is additive and the file can be run more than once; a re-run keeps whatever limits are already in `vis_private.trial_limits`.
+
+Apply it before deploying the app version that uses it. The earlier app keeps working against the upgraded database. The newer app also runs against a database without it, but then nothing is limited and no alert is stored. Apply it with the role that owns the existing objects, so the function keeps its owner. It waits at most five seconds for a lock and gives up instead of holding requests behind it; run it again if that happens.
+
+To undo it, restore the earlier function body from `001` at the commit before this file was added. The new tables and columns can stay: nothing else reads them.
+
 Unit tests do not replace a live check: after changing auth settings, sign up, confirm the code, sign out, sign in, reset the password and check membership isolation on the deployment itself.

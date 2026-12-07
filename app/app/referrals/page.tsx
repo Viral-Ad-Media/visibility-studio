@@ -13,6 +13,8 @@ type ReferralRow = {
   reward_usd: number;
   created_at: string;
   rewarded_at: string | null;
+  /** Set when the reward limit was reached; the referral stays unrewarded. */
+  ineligible_reason: string | null;
   referred_name: string;
 };
 
@@ -30,7 +32,10 @@ export default async function ReferralsPage({
       .get(accountId) as Promise<{ referral_code: string }>,
     serviceDb
       .prepare(
-        `SELECT r.id, r.status, r.reward_usd, r.created_at, r.rewarded_at, a.name AS referred_name
+        // Read through to_jsonb so the page also works against a database
+        // that does not have the ineligible_reason column yet.
+        `SELECT r.id, r.status, r.reward_usd, r.created_at, r.rewarded_at,
+                to_jsonb(r)->>'ineligible_reason' AS ineligible_reason, a.name AS referred_name
          FROM vis_referrals r
          JOIN vis_accounts a ON a.id = r.referred_account_id
          WHERE r.referrer_account_id = ?
@@ -118,10 +123,19 @@ export default async function ReferralsPage({
                       className={`text-xs px-2 py-0.5 rounded-full border ${
                         r.status === "rewarded"
                           ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
-                          : "bg-amber-500/10 text-amber-400 border-amber-500/30"
+                          : r.ineligible_reason
+                            ? "bg-slate-500/10 text-slate-400 border-slate-500/30"
+                            : "bg-amber-500/10 text-amber-400 border-amber-500/30"
                       }`}
+                      title={
+                        r.ineligible_reason
+                          ? "Your referral reward limit was reached, so this one earns no credit."
+                          : undefined
+                      }
                     >
-                      {r.status}
+                      {r.ineligible_reason && r.status !== "rewarded"
+                        ? "limit reached"
+                        : r.status}
                     </span>
                   </td>
                   <td className="px-4 py-2.5 text-right tabular text-slate-300">

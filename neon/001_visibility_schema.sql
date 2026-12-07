@@ -121,6 +121,8 @@ CREATE TABLE public.vis_referrals (
   status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','rewarded')),
   reward_usd numeric NOT NULL DEFAULT 10 CHECK(reward_usd >= 0),
   created_at text NOT NULL DEFAULT now()::text, rewarded_at timestamptz,
+  -- Set when a referral will never be rewarded; its status stays 'pending'.
+  ineligible_reason text,
   CHECK(referrer_account_id <> referred_account_id)
 );
 CREATE TABLE public.vis_audit_log (
@@ -370,36 +372,102 @@ revoke all on function public.vis_create_account_with_owner(text,text) from publ
 revoke all on function public.vis_create_account_guarded(text,text) from public,anon;
 grant execute on function public.vis_create_account_guarded(text,text) to authenticated;
 
--- Keep trial history independent of deletable memberships/accounts.
-create table public.vis_trial_claims(user_id uuid primary key, account_id bigint unique not null, claimed_at timestamptz not null default now());
+-- Keep trial history independent of deletable memberships/accounts, with the
+-- signals each trial was granted on.
+create table public.vis_trial_claims(
+  user_id uuid primary key, account_id bigint unique not null, claimed_at timestamptz not null default now(),
+  network_key text, mailbox_key text
+);
+create index vis_trial_claims_network_idx on public.vis_trial_claims (network_key, claimed_at);
+create index vis_trial_claims_mailbox_idx on public.vis_trial_claims (mailbox_key);
 alter table public.vis_trial_claims enable row level security;
 revoke all on public.vis_trial_claims from public,anon,authenticated;
 insert into public.vis_trial_claims(user_id,account_id)
 select distinct on (au.user_id) au.user_id,a.id from public.vis_accounts a
 join public.vis_account_users au on au.account_id=a.id and au.role='owner'
 where a.trial_ends_at is not null order by au.user_id,a.id on conflict do nothing;
-create function public.vis_start_trial_for_account(aid bigint)
-returns void language plpgsql security definer set search_path='' as $$
-declare account public.vis_accounts; referral public.vis_referrals;
-begin
-  if vis_private.current_user_id() is null or not exists(select 1 from public.vis_users where id=vis_private.current_user_id() and email_confirmed_at is not null)
-    or not exists(select 1 from public.vis_account_users where account_id=aid and user_id=vis_private.current_user_id() and role='owner') then raise exception 'unauthorized'; end if;
-  if nullif(vis_private.current_claims()->>'vis_account_id','') is not null and aid<>(vis_private.current_claims()->>'vis_account_id')::bigint then raise exception 'unauthorized'; end if;
-  select * into account from public.vis_accounts where id=aid for update;
-  if account.access_granted or account.trial_ends_at is not null then return; end if;
-  insert into public.vis_trial_claims(user_id,account_id) values(vis_private.current_user_id(),aid);
-  update public.vis_accounts set trial_ends_at=now()+interval '30 days',updated_at=now() where id=aid;
-  insert into public.vis_credits_ledger(account_id,delta_usd,reason) values(aid,20,'trial_starter_credit');
-  select * into referral from public.vis_referrals where referred_account_id=aid and status='pending' for update;
-  if found and referral.referrer_account_id<>aid and not exists(
-    select 1 from public.vis_account_users where account_id=referral.referrer_account_id and user_id=vis_private.current_user_id()
-  ) then
-    insert into public.vis_credits_ledger(account_id,delta_usd,reason) values
-      (referral.referrer_account_id,referral.reward_usd,'referral_reward:referrer:'||referral.id),
-      (aid,referral.reward_usd,'referral_reward:referred:'||referral.id);
-    update public.vis_referrals set status='rewarded',rewarded_at=now() where id=referral.id;
-  end if;
-end $$;
+
+-- What the server saw when a user asked for a trial. The trial function reads
+-- it, so the limits never depend on a value the caller passes in.
+CREATE TABLE vis_private.trial_signals (
+  user_id uuid PRIMARY KEY,
+  network_key text,
+  mailbox_key text NOT NULL,
+  recorded_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE vis_private.trial_signals ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON vis_private.trial_signals FROM PUBLIC, anon, authenticated;
+
+-- The limits themselves, in one row an operator can change without a deploy:
+--   UPDATE vis_private.trial_limits SET daily_free_credit_usd = 500;
+CREATE TABLE vis_private.trial_limits (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  -- Trials one network may start inside the window below.
+  trials_per_network integer NOT NULL DEFAULT 5 CHECK (trials_per_network >= 0),
+  network_window_days integer NOT NULL DEFAULT 30 CHECK (network_window_days > 0),
+  -- Starter and referral credit handed out across all accounts per 24 hours.
+  daily_free_credit_usd numeric NOT NULL DEFAULT 200 CHECK (daily_free_credit_usd >= 0),
+  referral_rewards_per_referrer integer NOT NULL DEFAULT 20 CHECK (referral_rewards_per_referrer >= 0),
+  referral_rewards_per_day integer NOT NULL DEFAULT 5 CHECK (referral_rewards_per_day >= 0)
+);
+INSERT INTO vis_private.trial_limits DEFAULT VALUES;
+ALTER TABLE vis_private.trial_limits ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON vis_private.trial_limits FROM PUBLIC, anon, authenticated;
+
+-- One trial per mailbox, a cap per network, a platform-wide daily budget for
+-- free credit, and caps on referral rewards. A refused trial changes nothing,
+-- so it can be asked for again. Keep this body identical to the one in
+-- 006_alerts_and_signup_guard.sql.
+CREATE OR REPLACE FUNCTION public.vis_start_trial_for_account(aid bigint)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE
+  me uuid := vis_private.current_user_id();
+  account public.vis_accounts; referral public.vis_referrals;
+  signal vis_private.trial_signals; limits vis_private.trial_limits;
+  granted_today numeric; refusal text;
+BEGIN
+  IF me IS NULL OR NOT EXISTS(SELECT 1 FROM public.vis_users WHERE id=me AND email_confirmed_at IS NOT NULL)
+    OR NOT EXISTS(SELECT 1 FROM public.vis_account_users WHERE account_id=aid AND user_id=me AND role='owner') THEN RAISE EXCEPTION 'unauthorized'; END IF;
+  IF nullif(vis_private.current_claims()->>'vis_account_id','') IS NOT NULL AND aid<>(vis_private.current_claims()->>'vis_account_id')::bigint THEN RAISE EXCEPTION 'unauthorized'; END IF;
+  -- One trial start at a time, so two requests cannot both slip under a limit.
+  PERFORM pg_advisory_xact_lock(hashtextextended('vis_trial_guard',0));
+  SELECT * INTO account FROM public.vis_accounts WHERE id=aid FOR UPDATE;
+  IF account.access_granted OR account.trial_ends_at IS NOT NULL THEN RETURN; END IF;
+  SELECT * INTO limits FROM vis_private.trial_limits LIMIT 1;
+  SELECT * INTO signal FROM vis_private.trial_signals WHERE user_id=me;
+  IF signal.mailbox_key IS NOT NULL AND EXISTS(
+    SELECT 1 FROM public.vis_trial_claims WHERE mailbox_key=signal.mailbox_key AND user_id<>me
+  ) THEN RAISE EXCEPTION 'trial_already_used'; END IF;
+  IF signal.network_key IS NOT NULL AND (
+    SELECT count(*) FROM public.vis_trial_claims WHERE network_key=signal.network_key
+      AND claimed_at > now()-make_interval(days => limits.network_window_days)
+  ) >= limits.trials_per_network THEN RAISE EXCEPTION 'trial_network_limit'; END IF;
+  SELECT coalesce(sum(delta_usd),0) INTO granted_today FROM public.vis_credits_ledger
+    WHERE (reason='trial_starter_credit' OR reason LIKE 'referral\_reward:%')
+      AND created_at::timestamptz > now()-interval '24 hours';
+  IF granted_today+20 > limits.daily_free_credit_usd THEN RAISE EXCEPTION 'trial_daily_limit'; END IF;
+  INSERT INTO public.vis_trial_claims(user_id,account_id,network_key,mailbox_key) VALUES(me,aid,signal.network_key,signal.mailbox_key);
+  UPDATE public.vis_accounts SET trial_ends_at=now()+interval '30 days',updated_at=now() WHERE id=aid;
+  INSERT INTO public.vis_credits_ledger(account_id,delta_usd,reason) VALUES(aid,20,'trial_starter_credit');
+  SELECT * INTO referral FROM public.vis_referrals WHERE referred_account_id=aid AND status='pending' AND ineligible_reason IS NULL FOR UPDATE;
+  IF found AND referral.referrer_account_id<>aid AND NOT EXISTS(
+    SELECT 1 FROM public.vis_account_users WHERE account_id=referral.referrer_account_id AND user_id=me
+  ) THEN
+    IF (SELECT count(*) FROM public.vis_referrals WHERE referrer_account_id=referral.referrer_account_id AND status='rewarded')
+      >= limits.referral_rewards_per_referrer THEN refusal := 'referrer_limit';
+    ELSIF (SELECT count(*) FROM public.vis_referrals WHERE referrer_account_id=referral.referrer_account_id AND status='rewarded'
+      AND rewarded_at > now()-interval '24 hours') >= limits.referral_rewards_per_day THEN refusal := 'referrer_daily_limit';
+    END IF;
+    IF refusal IS NULL THEN
+      INSERT INTO public.vis_credits_ledger(account_id,delta_usd,reason) VALUES
+        (referral.referrer_account_id,referral.reward_usd,'referral_reward:referrer:'||referral.id),
+        (aid,referral.reward_usd,'referral_reward:referred:'||referral.id);
+      UPDATE public.vis_referrals SET status='rewarded',rewarded_at=now() WHERE id=referral.id;
+    ELSE
+      UPDATE public.vis_referrals SET ineligible_reason=refusal WHERE id=referral.id;
+    END IF;
+  END IF;
+END $$;
 revoke all on function public.vis_start_trial() from public,anon,authenticated;
 revoke all on function public.vis_start_trial_for_account(bigint) from public,anon;
 grant execute on function public.vis_start_trial_for_account(bigint) to authenticated;
@@ -471,5 +539,37 @@ CREATE POLICY vis_tenant_isolation ON public.vis_push_subscriptions
   FOR ALL TO authenticated
   USING (vis_private.is_member(account_id) AND user_id = vis_private.current_user_id())
   WITH CHECK (vis_private.is_member(account_id) AND user_id = vis_private.current_user_id());
+
+-- Operator alerts. One row per kind of problem, not per event: a repeat raises
+-- the count and reopens the row. Read and written only by the server's own
+-- connection.
+CREATE TABLE public.vis_operator_alerts (
+  id serial PRIMARY KEY,
+  kind text NOT NULL,
+  alert_key text NOT NULL UNIQUE,
+  title text NOT NULL,
+  detail text,
+  url text,
+  occurrences integer NOT NULL DEFAULT 1 CHECK (occurrences > 0),
+  first_seen_at timestamptz NOT NULL DEFAULT now(),
+  last_seen_at timestamptz NOT NULL DEFAULT now(),
+  notified_at timestamptz,
+  resolved_at timestamptz
+);
+ALTER TABLE public.vis_operator_alerts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.vis_operator_alerts FROM PUBLIC, anon, authenticated;
+
+-- Fixed-window counters for sign-in, sign-up, emailed codes and trial starts.
+-- `subject` is a keyed hash of a network or a mailbox, never the raw value.
+CREATE TABLE vis_private.rate_limits (
+  bucket text NOT NULL,
+  subject text NOT NULL,
+  window_start timestamptz NOT NULL,
+  hits integer NOT NULL DEFAULT 1,
+  PRIMARY KEY (bucket, subject, window_start)
+);
+CREATE INDEX rate_limits_window_idx ON vis_private.rate_limits (window_start);
+ALTER TABLE vis_private.rate_limits ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON vis_private.rate_limits FROM PUBLIC, anon, authenticated;
 
 COMMIT;
