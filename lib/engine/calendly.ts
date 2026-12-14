@@ -1,6 +1,10 @@
 import { serviceDb as db } from "../db";
 import { getSiteUrl } from "../site-url";
-import { CALENDLY_NOT_CONNECTED_MESSAGE, PermanentJobError } from "./errors";
+import {
+  CALENDLY_NOT_CONNECTED_MESSAGE,
+  CalendlyAuthError,
+  PermanentJobError,
+} from "./errors";
 
 const CALENDLY_AUTH_BASE = "https://auth.calendly.com";
 const CALENDLY_API_BASE = "https://api.calendly.com";
@@ -44,6 +48,31 @@ type TokenResponse = {
   expires_in: number;
 };
 
+/**
+ * Calendly's error bodies are JSON (`{error}` from the token endpoint,
+ * `{title, message}` from the API). Only a short, single-line summary is kept:
+ * it ends up in job errors that the account and the operator read.
+ */
+async function readFailure(
+  res: Response,
+): Promise<{ code: string; summary: string }> {
+  let code = "";
+  let detail = "";
+  try {
+    const body = (await res.json()) as Record<string, unknown>;
+    code = typeof body.error === "string" ? body.error : "";
+    detail = [body.title, body.message, body.error_description]
+      .filter((part): part is string => typeof part === "string" && !!part)
+      .join(": ");
+  } catch {
+    // Not JSON: the status alone says enough.
+  }
+  const summary = `${res.status}${detail || code ? ` ${detail || code}` : ""}`
+    .replace(/\s+/g, " ")
+    .slice(0, 200);
+  return { code, summary };
+}
+
 async function exchangeCode(code: string): Promise<TokenResponse> {
   const { clientId, clientSecret } = requireCalendlyOAuthConfig();
   const res = await fetch(`${CALENDLY_AUTH_BASE}/oauth/token`, {
@@ -60,12 +89,17 @@ async function exchangeCode(code: string): Promise<TokenResponse> {
   });
   if (!res.ok)
     throw new Error(
-      `Calendly token exchange failed (${res.status})`,
+      `Calendly token exchange failed (${(await readFailure(res)).summary})`,
     );
   return res.json();
 }
 
-async function refreshAccessToken(
+// A refresh token works once: Calendly revokes it as soon as it hands out the
+// next one. `invalid_grant` therefore means the connection is gone for good
+// (revoked in Calendly, or a refresh whose result was never saved), and only
+// reconnecting fixes it. Anything else (rate limit, outage, our own client
+// credentials) is left as an ordinary failure, retried and seen by the operator.
+export async function refreshAccessToken(
   refreshToken: string,
 ): Promise<TokenResponse> {
   const { clientId, clientSecret } = requireCalendlyOAuthConfig();
@@ -80,25 +114,42 @@ async function refreshAccessToken(
       refresh_token: refreshToken,
     }),
   });
+  if (!res.ok) {
+    const failure = await readFailure(res);
+    if (failure.code === "invalid_grant") throw new CalendlyAuthError();
+    throw new Error(`Calendly token refresh failed (${failure.summary})`);
+  }
+  return res.json();
+}
+
+/**
+ * Calls the Calendly API with a stored token. A 401 means Calendly no longer
+ * accepts that token (revoked or expired), which only reconnecting fixes.
+ */
+async function callApi(
+  accessToken: string,
+  path: string,
+  what: string,
+  init: RequestInit = {},
+): Promise<any> {
+  const res = await fetch(`${CALENDLY_API_BASE}${path}`, {
+    ...init,
+    signal: AbortSignal.timeout(15000),
+    headers: {
+      ...(init.headers as Record<string, string> | undefined),
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  if (res.status === 401) throw new CalendlyAuthError();
   if (!res.ok)
-    throw new Error(
-      `Calendly token refresh failed (${res.status})`,
-    );
+    throw new Error(`Calendly ${what} failed (${(await readFailure(res)).summary})`);
   return res.json();
 }
 
 async function getCurrentUser(
   accessToken: string,
 ): Promise<{ uri: string; name: string; current_organization: string | null }> {
-  const res = await fetch(`${CALENDLY_API_BASE}/users/me`, {
-    signal: AbortSignal.timeout(15000),
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (!res.ok)
-    throw new Error(
-      `Calendly users/me failed: ${res.status} ${await res.text()}`,
-    );
-  const { resource } = await res.json();
+  const { resource } = await callApi(accessToken, "/users/me", "users/me");
   return resource;
 }
 
@@ -153,7 +204,8 @@ export async function getConnectionStatus(
 
 // Refreshes the stored token if it's near expiry (and persists the refresh),
 // then returns a usable access token + the connected user's URI. Returns
-// null if this account has never connected Calendly.
+// null if this account has never connected Calendly. The row stays locked
+// for the refresh, so two jobs never spend the same single-use refresh token.
 export async function getValidToken(
   accountId: number,
 ): Promise<{ accessToken: string; userUri: string } | null> {
@@ -204,23 +256,45 @@ export type CalendlyEventType = {
   description_plain: string | null;
 };
 
+// Calendly pages this list (20 by default). An account rarely has more than a
+// page of 100; the cap only keeps a runaway loop from hanging a request.
+const EVENT_TYPE_PAGE_SIZE = 100;
+const EVENT_TYPE_MAX_PAGES = 5;
+
 export async function listEventTypes(
   accountId: number,
 ): Promise<CalendlyEventType[]> {
   const conn = await getValidToken(accountId);
   if (!conn)
     throw new PermanentJobError(CALENDLY_NOT_CONNECTED_MESSAGE);
-  const params = new URLSearchParams({ user: conn.userUri, active: "true" });
-  const res = await fetch(`${CALENDLY_API_BASE}/event_types?${params}`, {
-    signal: AbortSignal.timeout(15000),
-    headers: { Authorization: `Bearer ${conn.accessToken}` },
-  });
-  if (!res.ok)
-    throw new Error(
-      `Calendly event_types failed: ${res.status} ${await res.text()}`,
+  const all: CalendlyEventType[] = [];
+  let pageToken: string | null = null;
+  for (let page = 0; page < EVENT_TYPE_MAX_PAGES; page++) {
+    const params = new URLSearchParams({
+      user: conn.userUri,
+      active: "true",
+      count: String(EVENT_TYPE_PAGE_SIZE),
+      sort: "name:asc",
+    });
+    if (pageToken) params.set("page_token", pageToken);
+    const body = await callApi(
+      conn.accessToken,
+      `/event_types?${params}`,
+      "event_types",
     );
-  const { collection } = await res.json();
-  return collection;
+    for (const et of body.collection ?? []) {
+      all.push({
+        uri: et.uri,
+        name: et.name ?? "Untitled event type",
+        active: et.active,
+        duration: et.duration,
+        description_plain: et.description_plain ?? null,
+      });
+    }
+    pageToken = body.pagination?.next_page_token ?? null;
+    if (!pageToken) break;
+  }
+  return all;
 }
 
 export async function createSingleUseSchedulingLink(
@@ -230,23 +304,73 @@ export async function createSingleUseSchedulingLink(
   const conn = await getValidToken(accountId);
   if (!conn)
     throw new PermanentJobError(CALENDLY_NOT_CONNECTED_MESSAGE);
-  const res = await fetch(`${CALENDLY_API_BASE}/scheduling_links`, {
-    method: "POST",
-    signal: AbortSignal.timeout(15000),
-    headers: {
-      Authorization: `Bearer ${conn.accessToken}`,
-      "Content-Type": "application/json",
+  const { resource } = await callApi(
+    conn.accessToken,
+    "/scheduling_links",
+    "scheduling_links",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        max_event_count: 1,
+        owner: eventTypeUri,
+        owner_type: "EventType",
+      }),
     },
-    body: JSON.stringify({
-      max_event_count: 1,
-      owner: eventTypeUri,
-      owner_type: "EventType",
-    }),
-  });
-  if (!res.ok)
-    throw new Error(
-      `Calendly scheduling_links failed: ${res.status} ${await res.text()}`,
-    );
-  const { resource } = await res.json();
+  );
   return resource.booking_url;
+}
+
+/**
+ * Removes an account's Calendly connection and asks Calendly to revoke its
+ * tokens. Links already created belong to the Calendly account and keep
+ * working. Revoking is best effort: the connection is gone from this app
+ * either way. The caller has already checked the account is the user's own.
+ */
+export async function disconnectCalendly(
+  accountId: number,
+): Promise<{ calendlyName: string | null } | null> {
+  const row = (await db
+    .prepare(
+      "DELETE FROM vis_calendly_connections WHERE account_id = ? RETURNING access_token, refresh_token, calendly_name",
+    )
+    .get(accountId)) as
+    | { access_token: string; refresh_token: string; calendly_name: string | null }
+    | undefined;
+  if (!row) return null;
+  await db
+    .prepare(
+      "DELETE FROM vis_settings WHERE account_id = ? AND key = 'calendly_event_type_uri'",
+    )
+    .run(accountId);
+
+  let config: { clientId: string; clientSecret: string } | null = null;
+  try {
+    config = requireCalendlyOAuthConfig();
+  } catch {
+    config = null;
+  }
+  if (config) {
+    for (const token of [row.refresh_token, row.access_token]) {
+      try {
+        const res = await fetch(`${CALENDLY_AUTH_BASE}/oauth/revoke`, {
+          method: "POST",
+          signal: AbortSignal.timeout(10000),
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            client_id: config.clientId,
+            client_secret: config.clientSecret,
+            token,
+          }),
+        });
+        if (!res.ok)
+          console.error("Calendly token revoke refused", { status: res.status });
+      } catch (err) {
+        console.error("Calendly token revoke failed", {
+          type: err instanceof Error ? err.name : "unknown",
+        });
+      }
+    }
+  }
+  return { calendlyName: row.calendly_name };
 }

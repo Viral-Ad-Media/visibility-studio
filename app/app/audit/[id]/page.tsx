@@ -1,7 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { marked } from "marked";
-import db, { Audit, Business, PRIORITY_ORDER } from "@/lib/db";
+import db, {
+  Audit,
+  Business,
+  PRIORITY_ORDER,
+  getCurrentAccountId,
+} from "@/lib/db";
 import AutoRefresh from "@/components/AutoRefresh";
 import BusinessTable from "@/components/BusinessTable";
 import RequeueButton from "@/components/RequeueButton";
@@ -49,6 +54,12 @@ export default async function AuditPage({
         (PRIORITY_ORDER[b.priority ?? ""] ?? 3) ||
       (b.opportunity_score ?? 0) - (a.opportunity_score ?? 0),
   );
+
+  // The campaign dialog mentions Calendly up front when it isn't connected.
+  const calendlyConnected = !!(await db
+    .prepare("SELECT account_id FROM vis_calendly_connections WHERE account_id = ?")
+    .get(await getCurrentAccountId())
+    .catch(() => undefined));
 
   const emailsFound = businesses.filter(
     (b) => b.email && b.email !== "not found",
@@ -153,7 +164,11 @@ export default async function AuditPage({
 
       {businesses.length > 0 && (
         <div className="mt-6">
-          <BusinessTable businesses={businesses} auditId={audit.id} />
+          <BusinessTable
+            businesses={businesses}
+            auditId={audit.id}
+            calendlyConnected={calendlyConnected}
+          />
         </div>
       )}
     </div>

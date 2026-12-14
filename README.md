@@ -23,7 +23,7 @@ All screenshots use fictional demo data (`*.example` domains), not real business
 1. **Queue an audit.** `/app/new` enqueues a `run_audit` job through `vis_enqueue_job_guarded`, which checks entitlement and reserves estimated credit.
 2. **Discovery.** The worker (`lib/engine/discover.ts`) finds up to `target_count` candidate businesses with Claude + web search and fans out one `audit_business` job per candidate.
 3. **Per-business audit.** `lib/engine/auditBusiness.ts` researches each site, scores it 1–5 on SEO, conversion, trust and opportunity, records only publicly visible contact details with their source URLs, and drafts an outreach email. When the last one finishes, the audit gets a templated summary and turns **Ready**.
-4. **Campaigns.** Select businesses from an audit to create a campaign. Each gets a `build_redesign` job (a labelled concept mockup of their homepage) and a `create_booking_link` job (a single-use link from the account's connected Calendly).
+4. **Campaigns.** Select businesses from an audit to create a campaign. Each gets a `build_redesign` job (a labelled concept mockup of their homepage) and a `create_booking_link` job (a single-use link from the account's connected Calendly). Links made before Calendly is connected wait, and are created once it is connected from Settings or from the campaign page.
 5. **Outreach.** Contacts and Emails help you copy, open and track drafts. Delivery is always done by a person, outside the app.
 
 Jobs are woken by the app itself (`lib/engine/dispatch.ts` → `POST /api/engine/run`), with a daily Vercel cron as a backstop. Each completed job deducts its measured cost from the account's credit ledger.

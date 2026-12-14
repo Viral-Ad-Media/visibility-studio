@@ -17,7 +17,15 @@ import type { CampaignBusinessRow } from "@/lib/shared";
 import { CAMPAIGN_STAGES, safeExternalUrl } from "@/lib/shared";
 import StatusSelect from "@/components/StatusSelect";
 import StatusBadge from "@/components/StatusBadge";
-import { CALENDLY_NOT_CONNECTED_MESSAGE } from "@/lib/engine/errors";
+import {
+  CALENDLY_CONNECTION_MESSAGES,
+  CALENDLY_RECONNECT_MESSAGE,
+  CALENDLY_WAITING_MESSAGES,
+} from "@/lib/engine/errors";
+import {
+  CALENDLY_SETTINGS_PATH,
+  calendlyConnectHref,
+} from "@/lib/calendly-connect";
 
 
 const JOB_STATUS_STYLES: Record<string, string> = {
@@ -25,7 +33,31 @@ const JOB_STATUS_STYLES: Record<string, string> = {
   running: "bg-cyan-500/10 text-cyan-400 border-cyan-500/30",
   ready: "bg-emerald-500/10 text-emerald-400 border-emerald-500/30",
   error: "bg-red-500/10 text-red-400 border-red-500/30",
+  waiting: "bg-slate-500/10 text-slate-300 border-slate-500/30",
 };
+
+/** A booking link held up by something fixed in Calendly or Settings. */
+function bookingWait(r: CampaignBusinessRow): {
+  label: string;
+  href: string;
+} | null {
+  if (
+    r.booking_status !== "error" ||
+    !r.booking_error ||
+    !CALENDLY_WAITING_MESSAGES.includes(r.booking_error)
+  )
+    return null;
+  if (CALENDLY_CONNECTION_MESSAGES.includes(r.booking_error)) {
+    return {
+      label:
+        r.booking_error === CALENDLY_RECONNECT_MESSAGE
+          ? "Reconnect Calendly"
+          : "Connect Calendly",
+      href: calendlyConnectHref(`/app/campaigns/${r.campaign_id}`),
+    };
+  }
+  return { label: "Open Settings", href: CALENDLY_SETTINGS_PATH };
+}
 
 function JobBadge({ label, status }: { label: string; status: string }) {
   return (
@@ -144,6 +176,8 @@ function Row({ r }: { r: CampaignBusinessRow }) {
   const safeWebsite = safeExternalUrl(r.website);
   const safeMapsUrl = safeExternalUrl(r.maps_url);
   const safeBookingLink = safeExternalUrl(r.booking_link);
+  const wait = bookingWait(r);
+  const bookingBadge = wait ? "waiting" : r.booking_status;
   const readyToSendEmail =
     r.outreach_email &&
     (r.outreach_subject ? `Subject: ${r.outreach_subject}\n\n` : "") +
@@ -173,7 +207,7 @@ function Row({ r }: { r: CampaignBusinessRow }) {
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <JobBadge label="Mockup" status={r.redesign_status} />
-          <JobBadge label="Link" status={r.booking_status} />
+          <JobBadge label="Link" status={bookingBadge} />
         </div>
         {r.priority && (
           <StatusBadge status={r.priority} />
@@ -259,7 +293,7 @@ function Row({ r }: { r: CampaignBusinessRow }) {
                 <div className="text-xs font-semibold text-slate-300">
                   Booking link
                 </div>
-                <JobBadge label="Link" status={r.booking_status} />
+                <JobBadge label="Link" status={bookingBadge} />
               </div>
               {r.booking_status === "ready" && safeBookingLink && (
                 <div className="flex items-center gap-2 flex-wrap">
@@ -279,23 +313,31 @@ function Row({ r }: { r: CampaignBusinessRow }) {
                   Event type: {r.booking_event_type}
                 </div>
               )}
-              {r.booking_status === "error" && r.booking_error && (
-                <div className="text-xs text-red-400">
-                  {r.booking_error}
-                  {r.booking_error === CALENDLY_NOT_CONNECTED_MESSAGE && (
-                    <>
-                      {" "}
-                      <Link
-                        href="/app/settings?tab=integrations"
-                        className="underline hover:text-red-300"
-                      >
-                        Open Settings
-                      </Link>
-                    </>
+              {wait && r.booking_error && (
+                <div className="text-xs text-slate-400">
+                  {r.booking_error}{" "}
+                  {wait.href.startsWith("/api/") ? (
+                    // Leaves for Calendly, so a full page load, not a Link.
+                    <a
+                      href={wait.href}
+                      className="text-indigo-400 underline hover:text-indigo-300"
+                    >
+                      {wait.label}
+                    </a>
+                  ) : (
+                    <Link
+                      href={wait.href}
+                      className="text-indigo-400 underline hover:text-indigo-300"
+                    >
+                      {wait.label}
+                    </Link>
                   )}
                 </div>
               )}
-              {(r.booking_status === "error" ||
+              {!wait && r.booking_status === "error" && r.booking_error && (
+                <div className="text-xs text-red-400">{r.booking_error}</div>
+              )}
+              {((r.booking_status === "error" && !wait) ||
                 r.booking_status === "ready") && (
                 <RequeueButton
                   campaignBusinessId={r.id}

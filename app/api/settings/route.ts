@@ -2,6 +2,9 @@ import { z } from "zod";
 import { apiRoute, parseBody } from "@/lib/api";
 import { NextResponse } from "next/server";
 import db, { getCurrentAccountId } from "@/lib/db";
+import { CALENDLY_EVENT_TYPE_MESSAGES } from "@/lib/engine/errors";
+import { wakeEngineAfterResponse } from "@/lib/jobs";
+import { requeueWaitingBookingLinks } from "@/lib/calendly-waiting";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +38,11 @@ async function PUTHandler(req: Request) {
       .strict(),
   );
   const entries = Object.entries(body).filter(([, v]) => typeof v === "string");
+  const before = (await db
+    .prepare(
+      "SELECT value FROM vis_settings WHERE account_id = ? AND key = 'calendly_event_type_uri'",
+    )
+    .get(accountId)) as { value: string } | undefined;
   await db.transaction(async (tx) => {
     for (const [key, value] of entries) {
       // Explicit RETURNING account_id — lib/db.ts auto-appends "RETURNING id"
@@ -49,7 +57,18 @@ async function PUTHandler(req: Request) {
         .run({ account_id: accountId, key, value });
     }
   });
-  return NextResponse.json({ ok: true });
+
+  // Booking links that stopped over the event type can go ahead with the
+  // new choice.
+  let queued = 0;
+  if (
+    body.calendly_event_type_uri !== undefined &&
+    body.calendly_event_type_uri !== (before?.value ?? "")
+  ) {
+    queued = await requeueWaitingBookingLinks(db, CALENDLY_EVENT_TYPE_MESSAGES);
+    if (queued > 0) wakeEngineAfterResponse(queued);
+  }
+  return NextResponse.json({ ok: true, queued });
 }
 
 export const GET = apiRoute(GETHandler, true);

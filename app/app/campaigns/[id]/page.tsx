@@ -4,13 +4,21 @@ import db, { Campaign, CampaignBusinessRow } from "@/lib/db";
 import AutoRefresh from "@/components/AutoRefresh";
 import CampaignBusinessTable from "@/components/CampaignBusinessTable";
 import DeleteCampaignButton from "@/components/DeleteCampaignButton";
+import CalendlyWaitingBanner from "@/components/CalendlyWaitingBanner";
+import { calendlyNotice } from "@/lib/calendly-connect";
 
 export const dynamic = "force-dynamic";
 
 export default async function CampaignPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{
+    calendly_connected?: string;
+    calendly_error?: string;
+    queued?: string;
+  }>;
 }) {
   const id = Number((await params).id);
   if (!Number.isSafeInteger(id) || id <= 0) notFound();
@@ -82,6 +90,14 @@ export default async function CampaignPage({
         </div>
         <DeleteCampaignButton campaignId={campaign.id} />
       </div>
+
+      <CalendlyWaitingBanner
+        campaignId={campaign.id}
+        bookingErrors={rows
+          .filter((r) => r.booking_status === "error")
+          .map((r) => r.booking_error)}
+        notice={calendlyNotice(await searchParams)}
+      />
 
       {inFlight && (
         <div className="mt-4 card p-3 text-sm text-slate-400">

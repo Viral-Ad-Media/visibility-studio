@@ -5,6 +5,13 @@ import {
   listEventTypes,
   type CalendlyEventType,
 } from "@/lib/engine/calendly";
+import {
+  CALENDLY_CONNECTION_MESSAGES,
+  CalendlyAuthError,
+} from "@/lib/engine/errors";
+import { calendlyNotice } from "@/lib/calendly-connect";
+import { countWaitingBookingLinks } from "@/lib/calendly-waiting";
+import type { CalendlyStatus } from "@/components/CalendlyCard";
 import SettingsTabs from "@/components/settings/SettingsTabs";
 import ProfileSection from "@/components/settings/ProfileSection";
 import TeamSection from "@/components/settings/TeamSection";
@@ -20,6 +27,7 @@ export default async function SettingsPage({
     tab?: string;
     calendly_connected?: string;
     calendly_error?: string;
+    queued?: string;
   }>;
 }) {
   const [searchParams, accountId, user] = await Promise.all([
@@ -28,7 +36,7 @@ export default async function SettingsPage({
     getAuthenticatedUser(),
   ]);
 
-  const [rows, calendly, members, pushCount] = await Promise.all([
+  const [rows, calendly, members, pushCount, waiting] = await Promise.all([
     db
       .prepare("SELECT key, value FROM vis_settings WHERE account_id = ?")
       .all(accountId) as Promise<{ key: string; value: string }[]>,
@@ -51,15 +59,21 @@ export default async function SettingsPage({
         )
         .get(accountId) as Promise<{ n: number } | undefined>
     ).catch(() => ({ n: 0 })),
+    countWaitingBookingLinks(db, CALENDLY_CONNECTION_MESSAGES),
   ]);
   const settings = Object.fromEntries(rows.map((r) => [r.key, r.value]));
 
+  // Loading the event types is also the check that Calendly still accepts
+  // the stored connection.
   let eventTypes: CalendlyEventType[] = [];
+  let calendlyStatus: CalendlyStatus = "not_connected";
   if (calendly.connected) {
     try {
       eventTypes = await listEventTypes(accountId);
-    } catch {
-      eventTypes = [];
+      calendlyStatus = "connected";
+    } catch (err) {
+      calendlyStatus =
+        err instanceof CalendlyAuthError ? "needs_reconnect" : "unavailable";
     }
   }
 
@@ -86,10 +100,16 @@ export default async function SettingsPage({
         team={<TeamSection members={members} currentUserId={user?.id ?? ""} />}
         integrations={
           <IntegrationsSection
-            calendlyConnected={calendly.connected}
-            calendlyName={calendly.name}
-            eventTypes={eventTypes}
-            settings={settings}
+            status={calendlyStatus}
+            name={calendly.name}
+            eventTypes={eventTypes.map(({ uri, name, duration }) => ({
+              uri,
+              name,
+              duration,
+            }))}
+            chosenUri={settings.calendly_event_type_uri ?? ""}
+            waiting={waiting}
+            notice={calendlyNotice(searchParams)}
           />
         }
         app={

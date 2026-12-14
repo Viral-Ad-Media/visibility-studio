@@ -10,10 +10,12 @@ import { Button } from "@/components/ui/button";
 export default function CreateCampaignBar({
   auditId,
   selectedIds,
+  calendlyConnected = true,
   onCreated,
 }: {
   auditId: number;
   selectedIds: number[];
+  calendlyConnected?: boolean;
   onCreated: () => void;
 }) {
   const router = useRouter();
@@ -101,6 +103,13 @@ export default function CreateCampaignBar({
               {selectedIds.length} businesses selected. Each one gets a
               homepage redesign mockup and a booking link.
             </p>
+            {!calendlyConnected && (
+              <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2">
+                Booking links come from your Calendly, which isn&apos;t
+                connected yet. You can connect it from the campaign once it&apos;s
+                created; the links wait until then.
+              </p>
+            )}
             <Field label="Campaign name">
               <input
                 autoFocus
