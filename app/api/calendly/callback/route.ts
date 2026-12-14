@@ -2,9 +2,19 @@ import { timingSafeEqual } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { apiRoute } from "@/lib/api";
 import db, { getCurrentAccountId } from "@/lib/db";
-import { saveConnection } from "@/lib/engine/calendly";
-import { CALENDLY_NOT_CONNECTED_MESSAGE } from "@/lib/engine/errors";
-import { enqueueJob, wakeEngineAfterResponse } from "@/lib/jobs";
+import { listEventTypes, saveConnection } from "@/lib/engine/calendly";
+import { EVENT_TYPE_SETTING } from "@/lib/engine/booking";
+import { CALENDLY_WAITING_MESSAGES } from "@/lib/engine/errors";
+import { wakeEngineAfterResponse } from "@/lib/jobs";
+import { requeueWaitingBookingLinks } from "@/lib/calendly-waiting";
+import {
+  CALENDLY_SETTINGS_PATH,
+  RETURN_COOKIE,
+  STATE_COOKIE,
+  safeReturnPath,
+  withCalendlyOutcome,
+  type CalendlyErrorCode,
+} from "@/lib/calendly-connect";
 import { getAuthenticatedUser } from "@/lib/auth";
 import { safeLogAuditEvent as logAuditEvent } from "@/lib/auditLog";
 
@@ -16,18 +26,33 @@ function statesMatch(a: string, b: string): boolean {
   return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
 
+function finish(req: NextRequest, path: string): NextResponse {
+  const res = NextResponse.redirect(new URL(path, req.url));
+  res.cookies.delete(STATE_COOKIE);
+  res.cookies.delete(RETURN_COOKIE);
+  return res;
+}
+
 async function GETHandler(req: NextRequest) {
   const url = new URL(req.url);
+  const returnTo =
+    safeReturnPath(req.cookies.get(RETURN_COOKIE)?.value) ??
+    CALENDLY_SETTINGS_PATH;
+  const fail = (error: CalendlyErrorCode) =>
+    finish(req, withCalendlyOutcome(returnTo, { error }));
+
+  // OAuth sends `error` instead of `code` when access was not approved
+  // (`access_denied` when the person chose not to allow it).
+  const oauthError = url.searchParams.get("error");
+  if (oauthError) {
+    return fail(oauthError === "access_denied" ? "cancelled" : "failed");
+  }
+
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
-  const cookieState = req.cookies.get("calendly_oauth_state")?.value;
-
+  const cookieState = req.cookies.get(STATE_COOKIE)?.value;
   if (!code || !state || !cookieState || !statesMatch(state, cookieState)) {
-    const res = NextResponse.redirect(
-      new URL("/app/settings?calendly_error=invalid_state", req.url),
-    );
-    res.cookies.delete("calendly_oauth_state");
-    return res;
+    return fail("expired");
   }
 
   const accountId = await getCurrentAccountId();
@@ -36,17 +61,7 @@ async function GETHandler(req: NextRequest) {
     Number.isSafeInteger(stateAccountPrefix) &&
     stateAccountPrefix !== accountId
   ) {
-    const res = NextResponse.redirect(
-      new URL(
-        "/app/settings?calendly_error=" +
-          encodeURIComponent(
-            "Active workspace changed during connection — please try again",
-          ),
-        req.url,
-      ),
-    );
-    res.cookies.delete("calendly_oauth_state");
-    return res;
+    return fail("workspace_changed");
   }
 
   let calendlyName: string;
@@ -55,16 +70,9 @@ async function GETHandler(req: NextRequest) {
   } catch (err) {
     console.error("Calendly OAuth callback failed", {
       type: err instanceof Error ? err.name : "unknown",
+      message: err instanceof Error ? err.message.slice(0, 200) : undefined,
     });
-    const res = NextResponse.redirect(
-      new URL(
-        "/app/settings?calendly_error=" +
-          encodeURIComponent("Authorization failed — please try reconnecting"),
-        req.url,
-      ),
-    );
-    res.cookies.delete("calendly_oauth_state");
-    return res;
+    return fail("failed");
   }
 
   const actorEmail = (await getAuthenticatedUser())?.email ?? null;
@@ -75,40 +83,45 @@ async function GETHandler(req: NextRequest) {
     actorEmail,
   );
 
-  const requeued = await requeueWaitingBookingLinks();
-  if (requeued > 0) wakeEngineAfterResponse(requeued);
+  await settleEventType(accountId);
+  const queued = await requeueWaitingBookingLinks(db, CALENDLY_WAITING_MESSAGES);
+  if (queued > 0) wakeEngineAfterResponse(queued);
 
-  const res = NextResponse.redirect(
-    new URL("/app/settings?calendly_connected=1", req.url),
-  );
-  res.cookies.delete("calendly_oauth_state");
-  return res;
+  return finish(req, withCalendlyOutcome(returnTo, { connected: true, queued }));
 }
 
-// Booking links that stopped because no Calendly account was connected can be
-// created now. Runs as the signed-in user, so RLS keeps it to their account,
-// and each job goes through the same guarded enqueue as a manual retry. A
-// refusal (credits, queue limit) leaves the rest for the row's Retry button.
-async function requeueWaitingBookingLinks(): Promise<number> {
-  let requeued = 0;
+/**
+ * Makes the saved event type fit the account just connected: one chosen for
+ * a previous Calendly account (or since removed) is cleared, so links use the
+ * best match instead of failing; and an account with a single event type gets
+ * that one, with nothing left to choose. Problems are left for the booking
+ * step to report on the link itself.
+ */
+async function settleEventType(accountId: number): Promise<void> {
   try {
-    const waiting = (await db
+    const [eventTypes, row] = await Promise.all([
+      listEventTypes(accountId),
+      db
+        .prepare("SELECT value FROM vis_settings WHERE account_id = ? AND key = ?")
+        .get(accountId, EVENT_TYPE_SETTING) as Promise<{ value: string } | undefined>,
+    ]);
+    const current = row?.value ?? "";
+    let next = eventTypes.some((et) => et.uri === current) ? current : "";
+    if (!next && eventTypes.length === 1) next = eventTypes[0].uri;
+    if (next === current) return;
+    // Explicit RETURNING: vis_settings has no id column for lib/db.ts to add.
+    await db
       .prepare(
-        `SELECT id FROM vis_campaign_businesses
-         WHERE booking_status = 'error' AND booking_error = ?
-         ORDER BY id LIMIT 100`,
+        `INSERT INTO vis_settings (account_id, key, value) VALUES (@account_id, @key, @value)
+         ON CONFLICT (account_id, key) DO UPDATE SET value = @value
+         RETURNING account_id`,
       )
-      .all(CALENDLY_NOT_CONNECTED_MESSAGE)) as { id: number }[];
-    for (const row of waiting) {
-      await enqueueJob(db, "create_booking_link", row.id);
-      requeued++;
-    }
+      .run({ account_id: accountId, key: EVENT_TYPE_SETTING, value: next });
   } catch (err) {
-    console.error("Requeue of waiting booking links stopped early", {
-      type: err instanceof Error ? err.message : "unknown",
+    console.error("Calendly event type check after connecting failed", {
+      type: err instanceof Error ? err.name : "unknown",
     });
   }
-  return requeued;
 }
 
 export const GET = apiRoute(GETHandler, true);

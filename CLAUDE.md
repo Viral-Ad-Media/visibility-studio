@@ -241,8 +241,39 @@ return `42501`.
 `GET`/`PUT /api/settings` (or the `/settings` page) reads/writes the `settings` key/value table.
 Currently one key: `calendly_event_type_uri` — which Calendly event type `create_booking_link`
 jobs should use for booking links (both the automated engine and the `/run-campaigns` manual
-fallback read this same setting). Leave unset and the engine auto-picks via a Claude judgment call
-over the connected account's active event types.
+fallback read this same setting). Empty means best match: the first booking link picks one via a
+Claude judgment call over the connected account's active event types (no call when there is only
+one) and saves it here, so every later link uses the same event type and Settings shows it.
+
+## Calendly OAuth
+
+Each account connects its own Calendly (`lib/engine/calendly.ts`, tokens in
+`vis_calendly_connections`, readable only through `serviceDb`).
+
+- **Connect**: `GET /api/calendly/authorize?return_to=/app/...` → Calendly → `/api/calendly/callback`
+  → back to `return_to` (default Settings → Integrations). `safeReturnPath()` in
+  `lib/calendly-connect.ts` only accepts cockpit paths. The outcome comes back as
+  `calendly_connected=1&queued=N` or `calendly_error=<code>`; `calendlyNotice()` maps known codes to
+  text and never displays the address bar's own text. A refusal on Calendly's screen
+  (`error=access_denied`) is `cancelled`.
+- **After connecting** the callback clears a saved event type that the new account doesn't have,
+  saves the event type when the account has exactly one, and queues again every booking link
+  waiting on Calendly (`requeueWaitingBookingLinks()`, `lib/calendly-waiting.ts`, through the
+  guarded enqueue). Choosing an event type in Settings queues the links waiting on the event type.
+- **Waiting, not failed**: booking errors in `CALENDLY_WAITING_MESSAGES` (`lib/engine/errors.ts`:
+  not connected, reconnect, no event types, chosen event type gone, nothing suitable) are fixed by
+  the account. Campaign rows show them as "waiting" with the fix (connect from the campaign, or
+  Settings), and the campaign page has one notice with the button. The stored texts are matched
+  exactly, so changing one strands rows that already carry it.
+- **A dead connection** (refresh token answered `invalid_grant`, or a 401 from the API) throws
+  `CalendlyAuthError`, a `PermanentJobError`: no retry, no operator alert. Settings detects it when
+  loading event types and offers Reconnect. Refresh tokens are single-use, which is why
+  `getValidToken()` refreshes inside a `FOR UPDATE` transaction.
+- **Disconnect**: `DELETE /api/calendly/connection` — ownership read on the impersonated `db`, then
+  `disconnectCalendly()` on `serviceDb` deletes the row and the event type setting and revokes both
+  tokens at Calendly (best effort). Links already created keep working.
+- **A chosen event type that was turned off** stops the link with
+  `CALENDLY_EVENT_TYPE_GONE_MESSAGE` rather than quietly using a different meeting.
 
 ## Billing (Stripe) and access control
 

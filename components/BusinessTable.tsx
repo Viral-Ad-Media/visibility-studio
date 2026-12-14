@@ -278,9 +278,11 @@ function Row({
 export default function BusinessTable({
   businesses,
   auditId,
+  calendlyConnected = true,
 }: {
   businesses: Business[];
   auditId: number;
+  calendlyConnected?: boolean;
 }) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
@@ -306,6 +308,7 @@ export default function BusinessTable({
       <CreateCampaignBar
         auditId={auditId}
         selectedIds={Array.from(selected)}
+        calendlyConnected={calendlyConnected}
         onCreated={() => setSelected(new Set())}
       />
     </div>

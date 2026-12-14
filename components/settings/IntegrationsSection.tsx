@@ -1,22 +1,17 @@
-import CalendlyConnect from "@/components/CalendlyConnect";
-import SettingsForm from "@/components/SettingsForm";
-import type { CalendlyEventType } from "@/lib/engine/calendly";
+import CalendlyCard, { type CalendlyStatus } from "@/components/CalendlyCard";
+import type { CalendlyNotice } from "@/lib/calendly-connect";
 
-export default function IntegrationsSection({
-  calendlyConnected,
-  calendlyName,
-  eventTypes,
-  settings,
-}: {
-  calendlyConnected: boolean;
-  calendlyName: string | null;
-  eventTypes: CalendlyEventType[];
-  settings: Record<string, string>;
+export default function IntegrationsSection(props: {
+  status: CalendlyStatus;
+  name: string | null;
+  eventTypes: { uri: string; name: string; duration: number }[];
+  chosenUri: string;
+  waiting: number;
+  notice: CalendlyNotice | null;
 }) {
   return (
-    <div className="grid gap-4 lg:grid-cols-2 items-start">
-      <CalendlyConnect connected={calendlyConnected} name={calendlyName} />
-      <SettingsForm initial={settings} eventTypes={eventTypes} calendlyConnected={calendlyConnected} />
+    <div className="max-w-2xl">
+      <CalendlyCard {...props} />
     </div>
   );
 }
