@@ -113,6 +113,16 @@ Ids change when a build makes a new key: a redeploy without the build cache, or 
 than 14 days. `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` in Vercel pins them (see README.md).
 `tests/stale-page.test.ts` fails if a Next.js upgrade changes the check.
 
+## Preview database copies
+
+Each Git branch with a Vercel preview gets its own Neon branch, `preview/<git branch>`, copied
+from production (previews read it through `vs_DATABASE_URL`). Neon's free plan allows 10 branches
+per project; when they run out, previews fail in about a second with "Resource provisioning
+failed", before any build output. `.github/workflows/preview-database-cleanup.yml` deletes a
+branch's copy when its pull request closes, and can be run by hand to delete or list copies. It
+needs the `NEON_PROJECT_ID` variable and the `NEON_API_KEY` secret (see README.md). The Neon
+project lives in the Vercel-managed organization, which the Neon MCP tools here cannot reach.
+
 ## Contacts and Emails
 
 Two read/write UI surfaces over data the engine already produces — no new tables, no new job
