@@ -1,6 +1,7 @@
 import { it, expect, vi, afterEach } from "vitest";
 import { spawnSync } from "node:child_process";
-import { databaseUrlFromEnv, validateDatabaseUrl } from "../lib/database-config-validation.mjs";
+import { databaseUrlFromEnv, validateDatabaseUrl, withoutSslMode } from "../lib/database-config-validation.mjs";
+import { parse } from "pg-connection-string";
 
 afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
 
@@ -34,6 +35,23 @@ it("blocks deployment when Auth is configured but PostgreSQL is absent", () => {
   });
   expect(result.status).toBe(1);
   expect(result.stderr).toContain("Missing DATABASE_URL");
+});
+
+it("leaves SSL to the pool's own setting instead of the address", () => {
+  const neon = "postgresql://u:p%40ss@ep-x-pooler.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
+  expect(withoutSslMode(neon)).toBe("postgresql://u:p%40ss@ep-x-pooler.aws.neon.tech/neondb?channel_binding=require");
+  expect(withoutSslMode("postgresql://h/db?channel_binding=require&SSLMODE=verify-full")).toBe("postgresql://h/db?channel_binding=require");
+  expect(withoutSslMode("postgresql://h/db?sslmode=require")).toBe("postgresql://h/db");
+  expect(withoutSslMode("postgresql://h/db")).toBe("postgresql://h/db");
+  // With no sslmode, the parsed string sets no `ssl`, so pg keeps the pool's
+  // { rejectUnauthorized: true } (full verification) rather than replacing it,
+  // and nothing logs the deprecated-sslmode SECURITY WARNING.
+  const warn = vi.spyOn(process, "emitWarning");
+  const parsed = parse(withoutSslMode(neon)) as Record<string, unknown>;
+  expect(parsed).not.toHaveProperty("ssl");
+  expect(parsed.password).toBe("p@ss");
+  expect(warn).not.toHaveBeenCalled();
+  warn.mockRestore();
 });
 
 it("falls back to the Neon integration's vs_DATABASE_URL", () => {
