@@ -64,6 +64,14 @@ Sign-in needs two settings. `NEON_AUTH_BASE_URL` is the address of the project's
 
 Sign-in, sign-up, email confirmation, password reset and account security are the app's own screens (`/login`, `/signup`, `/verify-email`, `/forgot-password`, `/reset-password`, `/app/security`). They call the auth service from the server (`app/(auth)/actions.ts`, `lib/auth-server.ts`); no auth API is mounted under `/api`, and the browser only holds httpOnly cookies. A new address must be confirmed with an emailed code before the app creates a user for it. Neon's shared mail sender is meant for development; configure your own SMTP in the Neon console before opening sign-up to the public.
 
+## Pages opened before a release
+
+Every form in the app (sign-in, sign-up, password reset, onboarding, billing, the admin page) calls a Server Action. Next.js gives each action an id derived from a key it makes at build time and keeps in the build cache for 14 days. After a build with a new key, a page that was opened before the release still sends the old id. The server cannot find the action and logs `Failed to find Server Action`.
+
+- `app/error.tsx` recognises this case and shows "This page is out of date" with a Reload button. The general error page's "Try again" would send the same request again.
+- A build makes a new key when it runs without the build cache (a Vercel redeploy with the cache turned off) or when the cached key is more than 14 days old. Deployments from `main` restore the cache, so their ids stay the same.
+- To keep the ids the same in every build, set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (`openssl rand -base64 32`) as a sensitive variable in Vercel Production and redeploy. Next.js also uses this key to encrypt values a Server Action closes over, so treat it as a secret. It is optional: without it, the reload message covers the case.
+
 ## PostgreSQL configuration on Vercel
 
 `connect ECONNREFUSED 127.0.0.1:5432` means `DATABASE_URL` is missing and `pg` fell back to localhost. The app validates the connection string before creating a pool, and deployment preflight rejects missing or malformed values without printing credentials. Pool creation is lazy so credential-free CI builds still work.

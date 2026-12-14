@@ -103,6 +103,16 @@ database. The actual cockpit (audits, campaigns, settings — everything that us
 now lives under **`/app/*`** (`app/app/`), with its own layout carrying the sidebar `Nav`. Don't
 add cockpit pages back at the root, and don't add marketing pages under `/app`.
 
+## Pages opened before a release
+
+A form sent from a page that was loaded before the last release can carry a Server Action id the
+new build does not have (`Failed to find Server Action` in the runtime log). `app/error.tsx`
+recognises that error (`unstable_isUnrecognizedActionError`) and shows "This page is out of date"
+with a Reload button, because the general error page's "Try again" would resend the same request.
+Ids change when a build makes a new key: a redeploy without the build cache, or a cached key older
+than 14 days. `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` in Vercel pins them (see README.md).
+`tests/stale-page.test.ts` fails if a Next.js upgrade changes the check.
+
 ## Contacts and Emails
 
 Two read/write UI surfaces over data the engine already produces — no new tables, no new job
