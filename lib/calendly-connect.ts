@@ -6,6 +6,8 @@ export const CALENDLY_SETTINGS_PATH = "/app/settings?tab=integrations";
 /** httpOnly cookies that live for the ten minutes a connection may take. */
 export const STATE_COOKIE = "calendly_oauth_state";
 export const RETURN_COOKIE = "calendly_oauth_return";
+/** The PKCE verifier; only its hash goes to Calendly with the sign-in request. */
+export const VERIFIER_COOKIE = "calendly_oauth_verifier";
 
 /**
  * Where to send someone back after Calendly: a cockpit path only, so the
