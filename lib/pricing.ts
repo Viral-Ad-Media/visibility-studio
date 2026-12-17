@@ -27,8 +27,8 @@ export const REFUND_WINDOW_DAYS = 30;
 // Rough, marketing-only estimates of what a job deducts from credits. Real
 // deductions are each job's own measured estimated_cost_usd (lib/engine/worker.ts),
 // so these are never used for billing. Basis: an audit_business job is capped at
-// 8 web_search calls ($0.01 each) plus up to 8 web_fetch page loads fed back as
-// input tokens (lib/engine/anthropic.ts); build_redesign measured ~$0.07–0.08 in
+// 3 web_search calls ($0.01 each) plus up to 3 web_fetch page loads fed back as
+// input tokens (lib/engine/auditBusiness.ts); build_redesign measured ~$0.07–0.08 in
 // production; create_booking_link is $0 unless it needs a Claude pick among
 // several Calendly event types.
 export const EST_COST_PER_AUDITED_BUSINESS_USD = { low: 0.15, high: 0.5 } as const;

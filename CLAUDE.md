@@ -27,17 +27,18 @@ automatically, near-instantly, with no human trigger:
   have.
 - **Auth**: `POST` checks an `x-engine-secret` header against `ENGINE_WEBHOOK_SECRET` (a Vercel
   env var, never committed to git); the cron `GET` checks `Authorization: Bearer $CRON_SECRET`.
-- **Processing**: `lib/engine/worker.ts` claims one job via the `vis_claim_job()` RPC (`SECURITY
-DEFINER`, `FOR UPDATE SKIP LOCKED`), bounded to ~50s per invocation (`maxDuration = 60` on the
-  route). A `run_audit` job (`lib/engine/discover.ts`) discovers up to `target_count` candidate
+- **Processing**: `lib/engine/worker.ts` claims one job per invocation via the `vis_claim_job_v2()` RPC
+  (`SECURITY DEFINER`, `FOR UPDATE SKIP LOCKED`); the route allows up to 300 seconds
+  (`maxDuration = 300`), since one business audit can take about three minutes. A `run_audit` job (`lib/engine/discover.ts`) discovers up to `target_count` candidate
   businesses via the Claude API + `web_search`, then fans out one `audit_business` job row per
   candidate — those get drained independently (and concurrently, across separate invocations) by
   the same worker. Each `audit_business` job (`lib/engine/auditBusiness.ts`) researches one
   business via `web_search`/`web_fetch`, then submits findings via a forced tool call
   (`submit_business`, validated with `zod`) and upserts through the shared
   `lib/business-upsert.ts` (also used by `scripts/engine.ts`, so the two paths can never diverge).
-  A job that fails is retried (via `vis_claim_job`'s staleness reclaim) up to 5 attempts
-  (`vis_jobs.attempts`) before being marked terminally `error`; a single business permanently
+  A job that fails is retried once: after 2 attempts (`MAX_ATTEMPTS` in
+  `lib/engine/worker.ts`, counted in `vis_jobs.attempts`) it is marked terminally `error`, and a
+  job reclaimed past that cap fails without calling the provider again; a single business permanently
   failing doesn't fail the whole audit. The last `audit_business` job for an audit to finish
   triggers a **deterministic templated** `summary_md` (top opportunities, counts) — not another
   Claude call — and marks the audit `ready`. `build_redesign`/`create_booking_link` jobs work the
