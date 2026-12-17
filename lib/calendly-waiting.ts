@@ -21,7 +21,8 @@ export async function requeueWaitingBookingLinks(
          WHERE booking_status = 'error' AND booking_error = ANY(?)
          ORDER BY id LIMIT 100`,
       )
-      .all(messages)) as { id: number }[];
+      // Wrapped: lib/db.ts reads a lone array as the whole parameter list.
+      .all([messages])) as { id: number }[];
     for (const row of waiting) {
       await enqueueJob(db, "create_booking_link", row.id);
       requeued++;
@@ -45,7 +46,7 @@ export async function countWaitingBookingLinks(
         `SELECT COUNT(*)::int AS n FROM vis_campaign_businesses
          WHERE booking_status = 'error' AND booking_error = ANY(?)`,
       )
-      .get(messages)) as { n: number } | undefined;
+      .get([messages])) as { n: number } | undefined;
     return row?.n ?? 0;
   } catch {
     return 0;
