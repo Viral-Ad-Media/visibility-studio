@@ -27,10 +27,14 @@ import {
   safeReturnPath,
   withCalendlyOutcome,
 } from "../lib/calendly-connect";
+import { createHash } from "node:crypto";
 import {
+  calendlyAuthorizeUrl,
+  createPkcePair,
   disconnectCalendly,
   listEventTypes,
   refreshAccessToken,
+  saveConnection,
 } from "../lib/engine/calendly";
 import { createBookingLink } from "../lib/engine/booking";
 import {
@@ -159,6 +163,94 @@ const setting = async () =>
       "SELECT value FROM vis_settings WHERE account_id = 2 AND key = 'calendly_event_type_uri'",
     )
   ).rows[0]?.value;
+
+const basicAuth = `Basic ${Buffer.from("client-id:client-secret").toString("base64")}`;
+const sentForm = (call: unknown[]) =>
+  new URLSearchParams(String((call[1] as RequestInit).body));
+const sentHeaders = (call: unknown[]) =>
+  (call[1] as RequestInit).headers as Record<string, string>;
+
+describe("Calendly sign-in with PKCE", () => {
+  it("makes a fresh S256 pair each time", () => {
+    const a = createPkcePair();
+    const b = createPkcePair();
+    expect(a.verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(a.challenge).toBe(
+      createHash("sha256").update(a.verifier).digest("base64url"),
+    );
+    expect(b.verifier).not.toBe(a.verifier);
+  });
+
+  it("sends the challenge, not the verifier, with the sign-in request", () => {
+    const { verifier, challenge } = createPkcePair();
+    const url = new URL(calendlyAuthorizeUrl("2:abc", challenge));
+    expect(url.origin + url.pathname).toBe("https://auth.calendly.com/oauth/authorize");
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(url.searchParams.get("code_challenge")).toBe(challenge);
+    expect(url.searchParams.get("client_id")).toBe("client-id");
+    expect(url.searchParams.get("response_type")).toBe("code");
+    expect(url.searchParams.get("state")).toBe("2:abc");
+    expect(url.search).not.toContain(verifier);
+  });
+
+  it("exchanges the code with the verifier and Basic authentication", async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        json(200, { access_token: "new-access", refresh_token: "new-refresh", expires_in: 7200 }),
+      )
+      .mockResolvedValueOnce(
+        json(200, {
+          resource: {
+            uri: "https://api.calendly.com/users/U9",
+            name: "Robin",
+            current_organization: "https://api.calendly.com/organizations/O1",
+          },
+        }),
+      );
+
+    await expect(saveConnection(3, "the-code", "the-verifier")).resolves.toEqual({
+      calendlyName: "Robin",
+    });
+
+    const [tokenCall] = fetchMock.mock.calls;
+    expect(tokenCall[0]).toBe("https://auth.calendly.com/oauth/token");
+    expect(sentHeaders(tokenCall).Authorization).toBe(basicAuth);
+    const form = sentForm(tokenCall);
+    expect(form.get("grant_type")).toBe("authorization_code");
+    expect(form.get("code")).toBe("the-code");
+    expect(form.get("code_verifier")).toBe("the-verifier");
+    expect(form.get("client_id")).toBe("client-id");
+    expect(form.has("client_secret")).toBe(false);
+
+    const saved = await pg.query<{ access_token: string; calendly_name: string }>(
+      "SELECT access_token, calendly_name FROM vis_calendly_connections WHERE account_id = 3",
+    );
+    expect(saved.rows[0]).toEqual({ access_token: "new-access", calendly_name: "Robin" });
+  });
+
+  it("saves nothing when Calendly refuses the code", async () => {
+    fetchMock.mockResolvedValueOnce(
+      json(400, { error: "invalid_grant", error_description: "The provided authorization grant is invalid" }),
+    );
+    const err = await saveConnection(3, "the-code", "wrong-verifier").catch((e) => e);
+    expect(err.message).toContain("400");
+    const saved = await pg.query("SELECT 1 FROM vis_calendly_connections WHERE account_id = 3");
+    expect(saved.rows).toHaveLength(0);
+  });
+
+  it("refreshes with Basic authentication and no secret in the body", async () => {
+    fetchMock.mockResolvedValueOnce(
+      json(200, { access_token: "a2", refresh_token: "r2", expires_in: 7200 }),
+    );
+    await refreshAccessToken("old");
+    const [call] = fetchMock.mock.calls;
+    expect(sentHeaders(call).Authorization).toBe(basicAuth);
+    const form = sentForm(call);
+    expect(form.get("grant_type")).toBe("refresh_token");
+    expect(form.get("refresh_token")).toBe("old");
+    expect(form.has("client_secret")).toBe(false);
+  });
+});
 
 describe("Calendly connection", () => {
   it("treats a spent or revoked refresh token as a reason to reconnect", async () => {

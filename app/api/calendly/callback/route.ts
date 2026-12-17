@@ -11,6 +11,7 @@ import {
   CALENDLY_SETTINGS_PATH,
   RETURN_COOKIE,
   STATE_COOKIE,
+  VERIFIER_COOKIE,
   safeReturnPath,
   withCalendlyOutcome,
   type CalendlyErrorCode,
@@ -30,6 +31,7 @@ function finish(req: NextRequest, path: string): NextResponse {
   const res = NextResponse.redirect(new URL(path, req.url));
   res.cookies.delete(STATE_COOKIE);
   res.cookies.delete(RETURN_COOKIE);
+  res.cookies.delete(VERIFIER_COOKIE);
   return res;
 }
 
@@ -51,7 +53,14 @@ async function GETHandler(req: NextRequest) {
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
   const cookieState = req.cookies.get(STATE_COOKIE)?.value;
-  if (!code || !state || !cookieState || !statesMatch(state, cookieState)) {
+  const codeVerifier = req.cookies.get(VERIFIER_COOKIE)?.value;
+  if (
+    !code ||
+    !state ||
+    !cookieState ||
+    !codeVerifier ||
+    !statesMatch(state, cookieState)
+  ) {
     return fail("expired");
   }
 
@@ -66,7 +75,7 @@ async function GETHandler(req: NextRequest) {
 
   let calendlyName: string;
   try {
-    ({ calendlyName } = await saveConnection(accountId, code));
+    ({ calendlyName } = await saveConnection(accountId, code, codeVerifier));
   } catch (err) {
     console.error("Calendly OAuth callback failed", {
       type: err instanceof Error ? err.name : "unknown",

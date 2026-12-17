@@ -267,6 +267,11 @@ Each account connects its own Calendly (`lib/engine/calendly.ts`, tokens in
   `calendly_connected=1&queued=N` or `calendly_error=<code>`; `calendlyNotice()` maps known codes to
   text and never displays the address bar's own text. A refusal on Calendly's screen
   (`error=access_denied`) is `cancelled`.
+- **PKCE is required** for every Calendly OAuth app, server apps included (S256). The authorize
+  route sends the challenge and keeps the verifier in an httpOnly cookie; the callback sends the
+  verifier with the code and treats a missing one as `expired`. Without a challenge Calendly's
+  page shows "The authorization server encountered an unexpected condition". The token endpoint
+  takes the client ID and secret as HTTP Basic authentication; revoking takes them in the body.
 - **After connecting** the callback clears a saved event type that the new account doesn't have,
   saves the event type when the account has exactly one, and queues again every booking link
   waiting on Calendly (`requeueWaitingBookingLinks()`, `lib/calendly-waiting.ts`, through the

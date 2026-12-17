@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "crypto";
 import { serviceDb as db } from "../db";
 import { getSiteUrl } from "../site-url";
 import {
@@ -30,7 +31,21 @@ export function calendlyRedirectUri(): string {
 // can't grant access to anything not already allowed there.
 const CALENDLY_SCOPES = "users:read event_types:read scheduling_links:write";
 
-export function calendlyAuthorizeUrl(state: string): string {
+/**
+ * Calendly requires PKCE with S256 for every OAuth app, server apps included:
+ * the sign-in request carries a challenge, and the code exchange sends the
+ * verifier it was made from. A sign-in request without a challenge gets
+ * "The authorization server encountered an unexpected condition" on
+ * Calendly's page instead of its consent screen. The verifier is 32 random
+ * bytes (43 characters), kept in an httpOnly cookie until the callback.
+ */
+export function createPkcePair(): { verifier: string; challenge: string } {
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  return { verifier, challenge };
+}
+
+export function calendlyAuthorizeUrl(state: string, codeChallenge: string): string {
   const { clientId } = requireCalendlyOAuthConfig();
   const params = new URLSearchParams({
     client_id: clientId,
@@ -38,8 +53,22 @@ export function calendlyAuthorizeUrl(state: string): string {
     redirect_uri: calendlyRedirectUri(),
     scope: CALENDLY_SCOPES,
     state,
+    code_challenge_method: "S256",
+    code_challenge: codeChallenge,
   });
   return `${CALENDLY_AUTH_BASE}/oauth/authorize?${params}`;
+}
+
+/**
+ * The token endpoint takes a server app's credentials as HTTP Basic
+ * authentication (client ID as user name, secret as password), with the
+ * client ID also in the body. Revoking takes them in the body instead.
+ */
+function tokenRequestHeaders(clientId: string, clientSecret: string) {
+  return {
+    "Content-Type": "application/x-www-form-urlencoded",
+    Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`,
+  };
 }
 
 type TokenResponse = {
@@ -73,18 +102,21 @@ async function readFailure(
   return { code, summary };
 }
 
-async function exchangeCode(code: string): Promise<TokenResponse> {
+async function exchangeCode(
+  code: string,
+  codeVerifier: string,
+): Promise<TokenResponse> {
   const { clientId, clientSecret } = requireCalendlyOAuthConfig();
   const res = await fetch(`${CALENDLY_AUTH_BASE}/oauth/token`, {
     method: "POST",
     signal: AbortSignal.timeout(15000),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    headers: tokenRequestHeaders(clientId, clientSecret),
     body: new URLSearchParams({
       grant_type: "authorization_code",
       client_id: clientId,
-      client_secret: clientSecret,
       code,
       redirect_uri: calendlyRedirectUri(),
+      code_verifier: codeVerifier,
     }),
   });
   if (!res.ok)
@@ -106,11 +138,10 @@ export async function refreshAccessToken(
   const res = await fetch(`${CALENDLY_AUTH_BASE}/oauth/token`, {
     method: "POST",
     signal: AbortSignal.timeout(15000),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    headers: tokenRequestHeaders(clientId, clientSecret),
     body: new URLSearchParams({
       grant_type: "refresh_token",
       client_id: clientId,
-      client_secret: clientSecret,
       refresh_token: refreshToken,
     }),
   });
@@ -158,8 +189,9 @@ async function getCurrentUser(
 export async function saveConnection(
   accountId: number,
   code: string,
+  codeVerifier: string,
 ): Promise<{ calendlyName: string }> {
-  const tokens = await exchangeCode(code);
+  const tokens = await exchangeCode(code, codeVerifier);
   const user = await getCurrentUser(tokens.access_token);
   const expiresAt = new Date(
     Date.now() + tokens.expires_in * 1000,
